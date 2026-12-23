@@ -1,4 +1,5 @@
 import { signalrService } from './signalrService';
+import { IS_MOCK_MODE } from './mockData';
 
 interface PeerState {
   pc: RTCPeerConnection;
@@ -9,6 +10,7 @@ interface PeerState {
 
 const peers = new Map<string, PeerState>();
 let localStream: MediaStream | null = null;
+let lastMediaError: string | null = null;
 
 const ICE_SERVERS: RTCConfiguration = {
   iceServers: [
@@ -39,25 +41,57 @@ const deserializeIceCandidate = (candidateString: string): RTCIceCandidateInit =
   return JSON.parse(candidateString);
 };
 
+const getMediaErrorMessage = (error: unknown): string => {
+  if (!navigator.mediaDevices?.getUserMedia) {
+    return 'Tarayıcı kamera API’sine erişemedi (http://localhost:3000 veya HTTPS kullanın).';
+  }
+  if (error instanceof DOMException) {
+    if (error.name === 'NotAllowedError' || error.name === 'PermissionDeniedError') {
+      return 'Kamera izni reddedildi. Tarayıcı adres çubuğundan kamera izni verin.';
+    }
+    if (error.name === 'NotFoundError' || error.name === 'DevicesNotFoundError') {
+      return 'Cihazda bağlı bir kamera bulunamadı.';
+    }
+    if (error.name === 'NotReadableError' || error.name === 'TrackStartError') {
+      return 'Kamera başka bir uygulama tarafından kullanılıyor.';
+    }
+  }
+  return 'Kamera başlatılamadı.';
+};
+
 const startLocalStream = async (): Promise<MediaStream> => {
+  lastMediaError = null;
+  if (!navigator.mediaDevices?.getUserMedia) {
+    lastMediaError = getMediaErrorMessage(null);
+    if (IS_MOCK_MODE) {
+      localStream = new MediaStream();
+      return localStream;
+    }
+    throw new Error(lastMediaError);
+  }
   try {
-    if (localStream && localStream.active) {
+    if (localStream && localStream.active && localStream.getVideoTracks().length > 0) {
       return localStream;
     }
     localStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
     return localStream;
   } catch (error) {
-    console.error("Error accessing media devices:", error);
-    if (error instanceof DOMException) {
-      if (error.name === "NotAllowedError") {
-        throw new Error("Camera or microphone access denied.");
-      } else if (error.name === "NotFoundError") {
-        throw new Error("No camera or microphone found.");
+    if (IS_MOCK_MODE) {
+      try {
+        localStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+        return localStream;
+      } catch (videoError) {
+        lastMediaError = getMediaErrorMessage(videoError);
+        localStream = new MediaStream();
+        return localStream;
       }
     }
-    throw error;
+    lastMediaError = getMediaErrorMessage(error);
+    throw new Error(lastMediaError);
   }
 };
+
+const getLastMediaError = (): string | null => lastMediaError;
 
 const closePeerConnection = (targetUserId: string) => {
   const peer = peers.get(targetUserId);
@@ -242,6 +276,7 @@ const toggleVideo = (enabled: boolean) => {
 export const webRtcService = {
   startLocalStream,
   getLocalStream,
+  getLastMediaError,
   createPeerConnection,
   createOffer,
   initializeSignaling,

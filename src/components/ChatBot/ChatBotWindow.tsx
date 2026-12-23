@@ -1,19 +1,19 @@
 import React, { useState, useEffect, useRef } from 'react';
-import type { Message } from '../../types/ChatBotMessage';
-import { useAuth } from '../../context/AuthContext';
+import type { ChatBotMessage } from '../../types';
+import { useAuth } from '../../context/useAuth';
 import { aiService } from '../../services/aiService';
 import ChatBotMessageBubble from './ChatBotMessageBubble';
 import ChatBotMessageInput from './ChatBotMessageInput';
 import styles from './ChatBotWindow.module.css';
 
-const initialMessage: Message[] = [
+const initialMessage: ChatBotMessage[] = [
   { id: 1, text: 'Hello! I am VidSync AI Assistant. How can I help you?', sender: 'bot' }
 ];
 
 const ChatBotWindow: React.FC = () => {
-  const { token, isAuthenticated } = useAuth();
+  const { isAuthenticated } = useAuth();
   const [isSending, setIsSending] = useState(false);
-  const [messages, setMessages] = useState<Message[]>(() => {
+  const [messages, setMessages] = useState<ChatBotMessage[]>(() => {
     try {
       const savedMessages = localStorage.getItem('chat_bot_messages');
       return savedMessages ? JSON.parse(savedMessages) : initialMessage;
@@ -33,7 +33,7 @@ const ChatBotWindow: React.FC = () => {
   const handleSendMessage = async (text: string) => {
     if (!text.trim() || isSending) return;
 
-    const newUserMessage: Message = {
+    const newUserMessage: ChatBotMessage = {
       id: Date.now(),
       text,
       sender: 'user',
@@ -41,7 +41,7 @@ const ChatBotWindow: React.FC = () => {
 
     setMessages(prevMessages => [...prevMessages, newUserMessage]);
 
-    if (!isAuthenticated || !token) {
+    if (!isAuthenticated) {
       setMessages(prevMessages => [
         ...prevMessages,
         {
@@ -55,7 +55,7 @@ const ChatBotWindow: React.FC = () => {
 
     setIsSending(true);
     try {
-      const reply = await aiService.askChatbot(text, token);
+      const reply = await aiService.askChatbot(text);
       setMessages(prevMessages => [
         ...prevMessages,
         {

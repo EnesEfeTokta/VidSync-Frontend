@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
-import { useAuth } from '../context/AuthContext';
-import type { LoginData } from '../types/LoginData';
+import { useAuth } from '../context/useAuth';
+import type { LoginData } from '../types';
 import "../App.css";
 
 interface LoginFormProps {

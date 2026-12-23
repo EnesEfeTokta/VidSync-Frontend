@@ -1,10 +1,5 @@
-import React from 'react';
-import { FaPhone } from 'react-icons/fa';
-
-interface Participant {
-  id: string;
-  firstName: string;
-}
+import { Phone } from 'lucide-react';
+import type { Participant } from '../types';
 
 interface ParticipantListProps {
   participants: Participant[];
@@ -13,31 +8,34 @@ interface ParticipantListProps {
   onCallUser: (targetUserId: string) => void;
 }
 
-const ParticipantList: React.FC<ParticipantListProps> = ({
+const ParticipantList = ({
   participants,
   currentUserId,
   isCallActive,
   onCallUser,
-}) => {
+}: ParticipantListProps) => {
   return (
     <div className="participant-list">
       {participants.map((p) => (
         <div className="participant-item" key={p.id}>
-          <div className="participant-avatar">
-            {p.firstName.charAt(0).toUpperCase()}
+          <div className="participant-avatar-wrap">
+            <div className="participant-avatar">
+              {p.firstName.charAt(0).toUpperCase()}
+            </div>
+            <span className="online-indicator" />
           </div>
           <div className="participant-info">
             <span className="participant-name">{p.firstName}</span>
-            {p.id === currentUserId && <span className="participant-tag">Siz</span>}
+            {p.id === currentUserId && <span className="participant-tag">You</span>}
           </div>
           {p.id !== currentUserId && (
             <button
               className="call-button"
               onClick={() => onCallUser(p.id)}
               disabled={isCallActive}
-              title={isCallActive ? "You're already in a meeting" : `${p.firstName} call the person`}
+              title={isCallActive ? 'Already in a call' : `Call ${p.firstName}`}
             >
-              <FaPhone />
+              <Phone size={15} />
             </button>
           )}
         </div>

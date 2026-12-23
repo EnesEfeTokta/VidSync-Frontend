@@ -1,8 +1,18 @@
 import React from 'react';
 import "../../App.css";
 import './PricingPageStyles.css';
-import { FaCheck } from 'react-icons/fa';
-import type { PricingPlan } from '../../types/PricingPlan';
+import { Check } from 'lucide-react';
+
+interface PricingPlan {
+  title: string;
+  subtitle: string;
+  price: string;
+  period: string;
+  buttonText: string;
+  buttonType: 'primary' | 'secondary';
+  isPopular?: boolean;
+  features: string[];
+}
 
 const pricingPlans: PricingPlan[] = [
   {
@@ -90,7 +100,7 @@ const PricingPage: React.FC = () => {
               <ul>
                 {plan.features.map((feature, index) => (
                   <li key={index}>
-                    <FaCheck className="feature-icon" /> {feature}
+                    <Check className="feature-icon" size={16} /> {feature}
                   </li>
                 ))}
               </ul>

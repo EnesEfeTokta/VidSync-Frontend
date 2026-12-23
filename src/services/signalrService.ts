@@ -1,70 +1,105 @@
 import * as signalR from "@microsoft/signalr";
 import { HubConnectionState } from "@microsoft/signalr";
+import { IS_MOCK_MODE, MOCK_PARTICIPANTS, getMockUser } from "./mockData";
+
+type EventCallback = (...args: never[]) => void;
 
 class SignalRService {
   private connection: signalR.HubConnection;
   private token: string | null = null;
+  private mockConnected = false;
+  private mockRoomId = "";
+  private mockListeners = new Map<string, EventCallback[]>();
 
   constructor() {
     const hubUrl = `${import.meta.env.VITE_API_URL}/communicationhub`;
-    
+
     this.connection = new signalR.HubConnectionBuilder()
       .withUrl(hubUrl, {
-        accessTokenFactory: () => this.token || ""
+        accessTokenFactory: () => this.token || "",
       })
       .withAutomaticReconnect()
       .build();
   }
 
   public async connect(authToken: string) {
+    if (IS_MOCK_MODE) {
+      this.token = authToken;
+      this.mockConnected = true;
+      return;
+    }
     if (this.connection.state === HubConnectionState.Connected) {
-      console.log("SignalR already connected.");
       return;
     }
     this.token = authToken;
-    try {
-      await this.connection.start();
-      console.log("SignalR Connected.");
-    } catch (err) {
-      console.error("SignalR Connection Error: ", err);
-      throw err;
-    }
+    await this.connection.start();
   }
 
   public async disconnect() {
+    if (IS_MOCK_MODE) {
+      this.mockConnected = false;
+      this.mockListeners.clear();
+      return;
+    }
     if (this.connection.state !== HubConnectionState.Connected) {
       return;
     }
-    try {
-      await this.connection.stop();
-      console.log("SignalR Disconnected.");
-    } catch (err) {
-      console.error("SignalR Disconnection Error: ", err);
-    }
+    await this.connection.stop();
   }
 
-  public on(eventName: string, callback: (...args: any[]) => void) {
+  public on(eventName: string, callback: (...args: never[]) => void) {
+    if (IS_MOCK_MODE) {
+      const list = this.mockListeners.get(eventName) ?? [];
+      list.push(callback);
+      this.mockListeners.set(eventName, list);
+      return;
+    }
     this.connection.on(eventName, callback);
   }
 
   public off(eventName: string) {
+    if (IS_MOCK_MODE) {
+      this.mockListeners.delete(eventName);
+      return;
+    }
     this.connection.off(eventName);
   }
 
-  public async invoke(methodName: string, ...args: any[]) {
-    if (this.connection.state !== HubConnectionState.Connected) {
-      console.error(`Cannot invoke '${methodName}'. Connection is not in the 'Connected' state.`);
-      throw new Error("SignalR connection is not active.");
-    }
-    try {
-      return await this.connection.invoke(methodName, ...args);
-    } catch (err) {
-      console.error(`Error invoking ${methodName}: `, err);
-      throw err;
+  private emitMock(eventName: string, ...args: unknown[]) {
+    const listeners = this.mockListeners.get(eventName) ?? [];
+    for (const cb of listeners) {
+      (cb as (...a: unknown[]) => void)(...args);
     }
   }
 
+  public async invoke(methodName: string, ...args: unknown[]) {
+    if (IS_MOCK_MODE) {
+      if (!this.mockConnected) throw new Error("SignalR mock connection is not active.");
+      if (methodName === "joinRoom") {
+        this.mockRoomId = String(args[0] ?? "");
+        setTimeout(() => this.emitMock("existingParticipants", MOCK_PARTICIPANTS), 50);
+      } else if (methodName === "sendMessage") {
+        const user = getMockUser();
+        this.emitMock("receiveMessage", {
+          id: `msg-${Date.now()}`,
+          roomId: this.mockRoomId,
+          senderId: user.id,
+          senderName: user.firstName,
+          content: String(args[0] ?? ""),
+          sentAt: new Date().toISOString(),
+        });
+      }
+      return;
+    }
+
+    if (this.connection.state !== HubConnectionState.Connected) {
+      throw new Error("SignalR connection is not active.");
+    }
+    return await this.connection.invoke(methodName, ...args);
+  }
+
   public isConnected(): boolean {
+    if (IS_MOCK_MODE) return this.mockConnected;
     return this.connection.state === HubConnectionState.Connected;
   }
 }

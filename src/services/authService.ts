@@ -1,28 +1,52 @@
-import axios from "axios";
-import type { AuthResponse } from "../types/AuthResponse";
-import type { LoginData } from "../types/LoginData";
-import type { RegisterData } from "../types/RegisterData";
-import type { User } from "../types/User";
-
-const API_URL = `${import.meta.env.VITE_API_URL}/api/auth`;
-
-const login = async (data: LoginData): Promise<AuthResponse> => {
-  const response = await axios.post(`${API_URL}/login`, data);
-  return response.data;
-};
-
-const register = async (data: RegisterData): Promise<AuthResponse> => {
-  const response = await axios.post(`${API_URL}/register`, data);
-  return response.data;
-};
-
-const me = async (): Promise<User> => {
-  const response = await axios.get<User>(`${API_URL}/me`);
-  return response.data;
-};
+import { apiRequest } from "./api";
+import {
+  DEFAULT_MOCK_USER,
+  IS_MOCK_MODE,
+  getMockUser,
+  saveMockUser,
+} from "./mockData";
+import type { AuthResponse, LoginData, RegisterData, User } from "../types";
 
 export const authService = {
-  login,
-  register,
-  me,
+  login: async (data: LoginData): Promise<AuthResponse> => {
+    if (IS_MOCK_MODE) {
+      const existing = getMockUser();
+      const user: User = {
+        ...existing,
+        email: data.email || existing.email,
+      };
+      saveMockUser(user);
+      return { user, token: "mock-jwt-token" };
+    }
+    return apiRequest<AuthResponse>("/api/auth/login", {
+      method: "POST",
+      body: JSON.stringify(data),
+    });
+  },
+
+  register: async (data: RegisterData): Promise<AuthResponse> => {
+    if (IS_MOCK_MODE) {
+      const user: User = {
+        ...DEFAULT_MOCK_USER,
+        id: `user-${Date.now()}`,
+        firstName: data.firstName || "Demo",
+        middleName: data.middleName || "",
+        lastName: data.lastName || "User",
+        email: data.email,
+      };
+      saveMockUser(user);
+      return { user, token: "mock-jwt-token" };
+    }
+    return apiRequest<AuthResponse>("/api/auth/register", {
+      method: "POST",
+      body: JSON.stringify(data),
+    });
+  },
+
+  me: async (): Promise<User> => {
+    if (IS_MOCK_MODE) {
+      return getMockUser();
+    }
+    return apiRequest<User>("/api/auth/me");
+  },
 };

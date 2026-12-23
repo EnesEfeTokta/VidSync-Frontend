@@ -1,58 +1,55 @@
 .ChatBotWidget {
   position: fixed;
   bottom: 20px;
-  right: 20px;
+  left: 20px;
   z-index: 1000;
   display: flex;
   flex-direction: column;
-  align-items: flex-end;
+  align-items: flex-start;
+  pointer-events: none;
 }
 
 .chatPopup {
-  
   position: relative;
   z-index: 1001;
-
-  transform-origin: bottom right;
-  transition: transform 0.3s ease-out, opacity 0.3s ease-out;
-  margin-bottom: 15px;
-  box-shadow: 0 8px 30px rgba(0, 0, 0, 0.2); 
+  transform-origin: bottom left;
+  transition: transform 0.25s ease-out, opacity 0.25s ease-out;
+  margin-bottom: 14px;
+  box-shadow: 0 12px 35px rgba(0, 0, 0, 0.35);
   border-radius: 15px;
 }
 
 .closed {
-  transform: scale(0.8) translateY(20px);
+  transform: scale(0.85) translateY(16px);
   opacity: 0;
   visibility: hidden;
+  pointer-events: none;
 }
 
 .open {
   transform: scale(1) translateY(0);
   opacity: 1;
   visibility: visible;
+  pointer-events: auto;
 }
 
 .chatToggleButton {
-  
-  position: relative;
-  
-
-  width: 60px;
-  height: 60px;
+  pointer-events: auto;
+  width: 54px;
+  height: 54px;
   border-radius: 50%;
-  background-color: #007bff;
+  background: linear-gradient(135deg, #5865f2, #00aff0);
   color: white;
   border: none;
   cursor: pointer;
   display: flex;
   justify-content: center;
   align-items: center;
-  font-size: 24px;
-  box-shadow: 0 4px 12px rgba(0,0,0,0.25);
-  transition: background-color 0.2s, transform 0.2s;
+  box-shadow: 0 6px 18px rgba(0, 175, 240, 0.35);
+  transition: transform 0.2s, box-shadow 0.2s;
 }
 
 .chatToggleButton:hover {
-  background-color: #0056b3;
-  transform: scale(1.1);
+  transform: scale(1.08);
+  box-shadow: 0 8px 24px rgba(0, 175, 240, 0.5);
 }

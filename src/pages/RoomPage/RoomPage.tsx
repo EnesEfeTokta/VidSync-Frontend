@@ -1,22 +1,36 @@
 import React, { useEffect, useState, useRef, useCallback } from 'react';
-import { useParams } from 'react-router-dom';
+import { useNavigate, useParams } from 'react-router-dom';
 import { signalrService } from '../../services/signalrService';
 import { transcriptionService, type SpeakerInfo } from '../../services/transcriptionService';
-import { useAuth } from '../../context/AuthContext';
+import { useAuth } from '../../context/useAuth';
 import { webRtcService } from '../../services/webRtcService';
 import { roomService, type TranscriptSegment } from '../../services/roomService';
+import { AI_MODELS, getRecommendedModel } from '../../services/mockData';
 import ParticipantList from '../../components/ParticipantList';
 import ChatWindow from '../../components/ChatWindow';
-import type { Participant } from '../../types/Participant';
-import type { ChatMessage } from '../../types/ChatMessage';
+import type { AIModelOption, Participant, ChatMessage, ServerStats } from '../../types';
 
 import {
-  FaMicrophone, FaMicrophoneSlash,
-  FaVideo, FaVideoSlash,
-  FaPhoneSlash, FaUsers, FaComment,
-  FaChevronRight, FaChevronLeft,
-  FaFileAlt, FaClosedCaptioning
-} from 'react-icons/fa';
+  Mic,
+  MicOff,
+  Video,
+  VideoOff,
+  PhoneOff,
+  PhoneCall,
+  Users,
+  MessageSquare,
+  PanelRightClose,
+  PanelRightOpen,
+  FileText,
+  Captions,
+  ArrowLeft,
+  Link2,
+  Check,
+  Clock,
+  Cpu,
+  ChevronDown,
+  Sparkles,
+} from 'lucide-react';
 
 import './RoomPageStyles.css';
 
@@ -27,14 +41,27 @@ interface LiveTranscriptItem {
   spokenAt: string;
 }
 
-const RoomPage: React.FC = () => {
+const formatDuration = (totalSeconds: number): string => {
+  const mins = Math.floor(totalSeconds / 60);
+  const secs = totalSeconds % 60;
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+};
+
+const RoomPage = () => {
   const { roomId } = useParams<{ roomId: string }>();
+  const navigate = useNavigate();
   const { user, token } = useAuth();
 
+  const [roomName, setRoomName] = useState<string>('Meeting Room');
   const [participants, setParticipants] = useState<Participant[]>([]);
-  const [isCallActive, setIsCallActive] = useState<boolean>(false);
+  const [isCallActive, setIsCallActive] = useState(false);
+  const [activePeerName, setActivePeerName] = useState<string>('Participant');
+  const [hasRemoteVideo, setHasRemoteVideo] = useState(false);
+  const [callSeconds, setCallSeconds] = useState(0);
+
   const [isAudioEnabled, setIsAudioEnabled] = useState(true);
   const [isVideoEnabled, setIsVideoEnabled] = useState(true);
+  const [hasLocalVideo, setHasLocalVideo] = useState(false);
   const [isTranscriptionActive, setIsTranscriptionActive] = useState(false);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [transcripts, setTranscripts] = useState<LiveTranscriptItem[]>([]);
@@ -45,10 +72,45 @@ const RoomPage: React.FC = () => {
   const [activeTab, setActiveTab] = useState<'participants' | 'chat' | 'transcripts'>('participants');
   const [isSidebarOpen, setIsSidebarOpen] = useState(true);
   const [isSummarizing, setIsSummarizing] = useState(false);
+  const [copiedInvite, setCopiedInvite] = useState(false);
+  const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [serverStats, setServerStats] = useState<ServerStats | null>(null);
+  const [selectedModelId, setSelectedModelId] = useState<AIModelOption['id']>('gemma');
+  const [isModelMenuOpen, setIsModelMenuOpen] = useState(false);
 
   const peerUserIdRef = useRef<string | null>(null);
   const localVideoRef = useRef<HTMLVideoElement>(null);
   const remoteVideoRef = useRef<HTMLVideoElement>(null);
+
+  const showToast = useCallback((msg: string) => {
+    setToastMessage(msg);
+    setTimeout(() => {
+      setToastMessage((prev) => (prev === msg ? null : prev));
+    }, 3200);
+  }, []);
+
+  useEffect(() => {
+    if (!isCallActive) {
+      setCallSeconds(0);
+      return;
+    }
+    const timer = window.setInterval(() => {
+      setCallSeconds((prev) => prev + 1);
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [isCallActive]);
+
+  useEffect(() => {
+    if (!isCallActive) return;
+    const stream = webRtcService.getLocalStream();
+    if (localVideoRef.current && stream && stream.getVideoTracks().length > 0) {
+      localVideoRef.current.srcObject = stream;
+      localVideoRef.current.play().catch(() => {});
+      setHasLocalVideo(true);
+    } else {
+      setHasLocalVideo(false);
+    }
+  }, [isCallActive]);
 
   const handleHangUp = useCallback(() => {
     transcriptionService.stopRecording();
@@ -57,46 +119,51 @@ const RoomPage: React.FC = () => {
     if (remoteVideoRef.current) remoteVideoRef.current.srcObject = null;
     if (localVideoRef.current) localVideoRef.current.srcObject = null;
     setIsCallActive(false);
+    setHasRemoteVideo(false);
+    setHasLocalVideo(false);
     peerUserIdRef.current = null;
     setIsAudioEnabled(true);
     setIsVideoEnabled(true);
   }, []);
 
-  const setupWebRTCConnection = useCallback(async (targetUserId: string, isInitiator: boolean) => {
-    if (!targetUserId) {
-      console.error("Target user ID is undefined.");
-      return;
-    }
-    try {
-      const localStream = await webRtcService.startLocalStream();
-      if (localVideoRef.current) {
-        localVideoRef.current.srcObject = localStream;
-      }
-      setIsCallActive(true);
-      peerUserIdRef.current = targetUserId;
-      setIsAudioEnabled(true);
-      setIsVideoEnabled(true);
-
-      const handleRemoteStream = (stream: MediaStream) => {
-        if (!stream || !stream.active || stream.getTracks().length === 0) {
-          return;
+  const setupWebRTCConnection = useCallback(
+    async (targetUserId: string, isInitiator: boolean, targetName?: string) => {
+      if (!targetUserId) return;
+      try {
+        const localStream = await webRtcService.startLocalStream();
+        const hasVideo = localStream.getVideoTracks().length > 0;
+        setHasLocalVideo(hasVideo);
+        if (!hasVideo) {
+          const reason = webRtcService.getLastMediaError();
+          if (reason) showToast(reason);
         }
-        const videoElement = remoteVideoRef.current;
-        if (videoElement && videoElement.srcObject !== stream) {
-          videoElement.srcObject = stream;
-          videoElement.play().catch(err => console.error("Remote video could not be played:", err));
-        }
-      };
+        setIsCallActive(true);
+        setActivePeerName(targetName || 'Participant');
+        peerUserIdRef.current = targetUserId;
+        setIsAudioEnabled(true);
+        setIsVideoEnabled(hasVideo);
 
-      webRtcService.createPeerConnection(handleRemoteStream, targetUserId);
-      if (isInitiator) {
-        await webRtcService.createOffer(targetUserId);
+        const handleRemoteStream = (stream: MediaStream) => {
+          if (!stream || !stream.active || stream.getTracks().length === 0) return;
+          const videoElement = remoteVideoRef.current;
+          if (videoElement && videoElement.srcObject !== stream) {
+            videoElement.srcObject = stream;
+            setHasRemoteVideo(stream.getVideoTracks().length > 0);
+            videoElement.play().catch((err) => console.error('Remote video could not be played:', err));
+          }
+        };
+
+        webRtcService.createPeerConnection(handleRemoteStream, targetUserId);
+        if (isInitiator) {
+          await webRtcService.createOffer(targetUserId);
+        }
+      } catch (err) {
+        console.error('WebRTC setup failed', err);
+        handleHangUp();
       }
-    } catch (err) {
-      console.error("WebRTC setup failed", err);
-      handleHangUp();
-    }
-  }, [handleHangUp]);
+    },
+    [handleHangUp, showToast]
+  );
 
   useEffect(() => {
     if (!roomId || !user || !token) return;
@@ -106,30 +173,32 @@ const RoomPage: React.FC = () => {
       if (isComponentMounted) {
         setParticipants([
           { id: user.id, firstName: user.firstName },
-          ...existingUsers.filter(p => p.id !== user.id)
+          ...existingUsers.filter((p) => p.id !== user.id),
         ]);
       }
     };
     const onUserJoined = (joinedUser: Participant) => {
       if (isComponentMounted) {
-        setParticipants(prev => (prev.find(p => p.id === joinedUser.id) ? prev : [...prev, joinedUser]));
+        setParticipants((prev) =>
+          prev.find((p) => p.id === joinedUser.id) ? prev : [...prev, joinedUser]
+        );
       }
     };
     const onUserLeft = (leftUserId: string) => {
       if (isComponentMounted) {
-        setParticipants(prev => prev.filter(p => p.id !== leftUserId));
+        setParticipants((prev) => prev.filter((p) => p.id !== leftUserId));
         if (peerUserIdRef.current === leftUserId) {
-          alert("The person in the meeting has left the room.");
+          showToast('The participant left the meeting.');
           handleHangUp();
         }
       }
     };
     const onReceiveMessage = (receivedMessage: ChatMessage) => {
-      if (isComponentMounted) setMessages(prev => [...prev, receivedMessage]);
+      if (isComponentMounted) setMessages((prev) => [...prev, receivedMessage]);
     };
     const onReceiveTranscript = (text: string, isFinal: boolean, speakerInfo: SpeakerInfo) => {
       if (!isComponentMounted || !isFinal || !text.trim()) return;
-      setTranscripts(prev => [
+      setTranscripts((prev) => [
         ...prev,
         {
           id: `${speakerInfo.speakerId}-${speakerInfo.spokenAt}-${Math.random()}`,
@@ -144,19 +213,25 @@ const RoomPage: React.FC = () => {
       setIsLoading(true);
       setError(null);
       try {
-        const apiBaseUrl = import.meta.env.VITE_API_URL;
-        const response = await fetch(`${apiBaseUrl}/api/rooms/${roomId}/messages`, {
-          headers: { 'Authorization': `Bearer ${token}` }
-        });
-        if (!response.ok) throw new Error('Chat history could not be retrieved.');
-        const history: ChatMessage[] = await response.json();
-        if (isComponentMounted) setMessages(history);
+        const [roomInfo, history, stats] = await Promise.all([
+          roomService.getRoom(roomId).catch(() => null),
+          roomService.getRoomMessages(roomId),
+          roomService.getServerStats().catch(() => null),
+        ]);
+        if (isComponentMounted) {
+          if (roomInfo?.name) setRoomName(roomInfo.name);
+          setMessages(history);
+          if (stats) {
+            setServerStats(stats);
+            setSelectedModelId(getRecommendedModel(stats.overallLoad).model.id);
+          }
+        }
 
         try {
           const pastTranscripts: TranscriptSegment[] = await roomService.getRoomTranscripts(roomId);
           if (isComponentMounted) {
             setTranscripts(
-              pastTranscripts.map(t => ({
+              pastTranscripts.map((t) => ({
                 id: t.id,
                 speakerName: t.speakerName || 'Unknown',
                 text: t.text,
@@ -213,7 +288,7 @@ const RoomPage: React.FC = () => {
       signalrService.off('receiveMessage');
       webRtcService.cleanupSignaling();
       if (signalrService.isConnected()) {
-        signalrService.invoke('leaveRoom', roomId).catch(err => console.error("Error leaving room:", err));
+        signalrService.invoke('leaveRoom', roomId).catch((err) => console.error('Error leaving room:', err));
       }
       signalrService.disconnect();
 
@@ -221,23 +296,51 @@ const RoomPage: React.FC = () => {
       transcriptionService.leaveSession(roomId).catch(() => {});
       transcriptionService.disconnect().catch(() => {});
     };
-  }, [roomId, user, token, handleHangUp, setupWebRTCConnection]);
+  }, [roomId, user, token, handleHangUp, setupWebRTCConnection, showToast]);
 
   const handleCallUser = async (targetUserId: string) => {
     if (isCallActive) return;
-    await setupWebRTCConnection(targetUserId, true);
+    const target = participants.find((p) => p.id === targetUserId);
+    await setupWebRTCConnection(targetUserId, true, target?.firstName);
+  };
+
+  const handleQuickStartCall = async () => {
+    const firstOther = participants.find((p) => p.id !== user?.id);
+    if (firstOther) {
+      await handleCallUser(firstOther.id);
+    } else {
+      await setupWebRTCConnection('self-preview', false, user?.firstName || 'Studio');
+    }
   };
 
   const handleToggleAudio = () => {
-    const newAudioState = !isAudioEnabled;
-    webRtcService.toggleAudio(newAudioState);
-    setIsAudioEnabled(newAudioState);
+    const next = !isAudioEnabled;
+    webRtcService.toggleAudio(next);
+    setIsAudioEnabled(next);
   };
 
-  const handleToggleVideo = () => {
-    const newVideoState = !isVideoEnabled;
-    webRtcService.toggleVideo(newVideoState);
-    setIsVideoEnabled(newVideoState);
+  const handleToggleVideo = async () => {
+    if (!hasLocalVideo) {
+      try {
+        const stream = await webRtcService.startLocalStream();
+        const hasVideo = stream.getVideoTracks().length > 0;
+        setHasLocalVideo(hasVideo);
+        if (hasVideo && localVideoRef.current) {
+          localVideoRef.current.srcObject = stream;
+          localVideoRef.current.play().catch(() => {});
+          setIsVideoEnabled(true);
+          return;
+        }
+        const reason = webRtcService.getLastMediaError();
+        showToast(reason || 'Kamera açılamadı.');
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Kamera açılamadı.');
+      }
+      return;
+    }
+    const next = !isVideoEnabled;
+    webRtcService.toggleVideo(next);
+    setIsVideoEnabled(next);
   };
 
   const handleToggleTranscription = () => {
@@ -245,12 +348,14 @@ const RoomPage: React.FC = () => {
     if (isTranscriptionActive) {
       transcriptionService.stopRecording();
       setIsTranscriptionActive(false);
+      showToast('Live AI captions stopped.');
     } else {
       const localStream = webRtcService.getLocalStream();
       if (!localStream) return;
       transcriptionService.startRecording(roomId, localStream, 'tr-TR');
       setIsTranscriptionActive(true);
       setActiveTab('transcripts');
+      showToast('Live AI captions started.');
     }
   };
 
@@ -260,8 +365,8 @@ const RoomPage: React.FC = () => {
     try {
       await signalrService.invoke('sendMessage', newMessage);
       setNewMessage('');
-    } catch (error) {
-      console.error('Could not send message:', error);
+    } catch (err) {
+      console.error('Could not send message:', err);
     }
   };
 
@@ -269,102 +374,299 @@ const RoomPage: React.FC = () => {
     if (isSummarizing || !roomId || !token) return;
     setIsSummarizing(true);
     try {
-      await roomService.sendMeetingSummary(roomId, token);
-      alert("Meeting summary is being generated and sent to participants' email addresses.");
-    } catch (error) {
-      console.error("Summary sending error:", error);
-      alert(error instanceof Error ? error.message : 'An unknown error occurred.');
+      await roomService.sendMeetingSummary(roomId, selectedModelId);
+      const modelName = AI_MODELS.find((m) => m.id === selectedModelId)?.name ?? selectedModelId;
+      showToast(`AI summary (${modelName}) generated and queued for participants' email.`);
+    } catch (err) {
+      console.error('Summary sending error:', err);
+      showToast(err instanceof Error ? err.message : 'Summary could not be sent.');
     } finally {
       setIsSummarizing(false);
     }
   };
 
+  const handleCopyInvite = async () => {
+    if (!roomId) return;
+    try {
+      await navigator.clipboard.writeText(`${window.location.origin}/rooms/${roomId}`);
+      setCopiedInvite(true);
+      setTimeout(() => setCopiedInvite(false), 2000);
+    } catch {
+      // ignore clipboard errors
+    }
+  };
+
   if (isLoading) {
-    return <div className="loading-overlay"><h1>Room is Loading...</h1></div>;
+    return (
+      <div className="room-loading-screen">
+        <div className="skype-spinner" />
+        <p>Connecting to meeting studio...</p>
+      </div>
+    );
   }
 
   if (error) {
-    return <div className="error-overlay"><h1>Error</h1><p>{error}</p></div>;
+    return (
+      <div className="room-loading-screen">
+        <h2>Could not join room</h2>
+        <p>{error}</p>
+        <button className="lobby-start-btn" onClick={() => navigate('/dashboard')}>
+          <ArrowLeft size={16} /> Back to Dashboard
+        </button>
+      </div>
+    );
   }
+
+  const latestTranscript = transcripts[transcripts.length - 1];
+  const selectedModel = AI_MODELS.find((m) => m.id === selectedModelId) ?? AI_MODELS[0];
+  const recommendation = serverStats ? getRecommendedModel(serverStats.overallLoad) : null;
 
   return (
     <div className={`room-page-layout ${isSidebarOpen ? 'sidebar-open' : 'sidebar-closed'}`}>
       <main className="main-content-area">
+        <header className="room-topbar">
+          <div className="topbar-left">
+            <button
+              className="topbar-back-btn"
+              onClick={() => navigate('/dashboard')}
+              title="Back to Dashboard"
+            >
+              <ArrowLeft size={18} />
+            </button>
+            <div className="topbar-title-group">
+              <h1>{roomName}</h1>
+              <div className="topbar-badges">
+                <span className="topbar-pill">
+                  <Users size={13} /> {participants.length} in room
+                </span>
+                {isCallActive && (
+                  <span className="topbar-pill live-timer">
+                    <span className="live-dot" />
+                    <Clock size={13} /> {formatDuration(callSeconds)}
+                  </span>
+                )}
+              </div>
+            </div>
+          </div>
+
+          <div className="topbar-right">
+            <div className="model-selector-wrap">
+              <button
+                type="button"
+                className="topbar-action-btn model-selector-btn"
+                onClick={() => setIsModelMenuOpen((prev) => !prev)}
+                title="Select On-Premise AI Model"
+              >
+                <Cpu size={15} />
+                <span>{selectedModel.name}</span>
+                {serverStats && <span className="load-chip">%{serverStats.overallLoad}</span>}
+                <ChevronDown size={14} />
+              </button>
+
+              {isModelMenuOpen && (
+                <div className="model-popover">
+                  <div className="model-popover-header">
+                    <strong>On-Premise AI Model Seçimi</strong>
+                    {recommendation && (
+                      <p>
+                        <Sparkles size={13} /> {recommendation.reason}
+                      </p>
+                    )}
+                  </div>
+                  <div className="model-options-list">
+                    {AI_MODELS.map((model) => {
+                      const isSelected = model.id === selectedModelId;
+                      const isRecommended = recommendation?.model.id === model.id;
+                      return (
+                        <button
+                          key={model.id}
+                          type="button"
+                          className={`model-option-item ${isSelected ? 'selected' : ''}`}
+                          onClick={() => {
+                            setSelectedModelId(model.id);
+                            setIsModelMenuOpen(false);
+                            showToast(`AI model switched to ${model.name}`);
+                          }}
+                        >
+                          <div className="model-option-top">
+                            <span className="model-option-name">{model.name}</span>
+                            <div className="model-badges">
+                              {isRecommended && <span className="badge-recommended">Önerilen</span>}
+                              <span className={`badge-tier tier-${model.tier}`}>{model.tierLabel}</span>
+                            </div>
+                          </div>
+                          <p className="model-option-desc">{model.description}</p>
+                          <div className="model-option-meta">
+                            <span>{model.vramUsage}</span>
+                            <span>·</span>
+                            <span>{model.speedLabel}</span>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <button className="topbar-action-btn" onClick={handleCopyInvite}>
+              {copiedInvite ? <Check size={15} /> : <Link2 size={15} />}
+              <span>{copiedInvite ? 'Link Copied' : 'Invite'}</span>
+            </button>
+            <button
+              className="topbar-action-btn"
+              onClick={() => setIsSidebarOpen((prev) => !prev)}
+              title={isSidebarOpen ? 'Hide side panel' : 'Show side panel'}
+            >
+              {isSidebarOpen ? <PanelRightClose size={16} /> : <PanelRightOpen size={16} />}
+            </button>
+          </div>
+        </header>
+
+        {toastMessage && <div className="room-toast">{toastMessage}</div>}
+
         <div className="video-player-wrapper">
           <video ref={remoteVideoRef} className="remote-video" autoPlay playsInline />
-          <video ref={localVideoRef} className="local-video-pip" autoPlay playsInline muted />
+
+          {isCallActive && !hasRemoteVideo && (
+            <div className="remote-avatar-stage">
+              <div className="skype-ring">
+                <div className="skype-avatar-lg">
+                  {activePeerName.charAt(0).toUpperCase()}
+                </div>
+              </div>
+              <h2>{activePeerName}</h2>
+              <p>Connected · HD Audio &amp; SignalR</p>
+            </div>
+          )}
+
+          {isCallActive && (
+            <div className="local-pip-card">
+              <video ref={localVideoRef} className="local-video-pip" autoPlay playsInline muted />
+              {(!isVideoEnabled || !hasLocalVideo) && (
+                <div className="local-pip-off">
+                  {(user?.firstName?.[0] ?? 'Y').toUpperCase()}
+                </div>
+              )}
+              <div className="local-pip-badge">
+                <span>You</span>
+                {!isAudioEnabled && <MicOff size={12} className="muted-icon" />}
+              </div>
+            </div>
+          )}
+
           {!isCallActive && (
             <div className="video-placeholder">
-              <h2>Welcome to the Meeting!</h2>
-              <p>To get started, call a participant from the list on the right.</p>
+              <div className="lobby-card">
+                <div className="lobby-avatars">
+                  {participants.slice(0, 4).map((p) => (
+                    <span key={p.id} className="lobby-avatar" title={p.firstName}>
+                      {p.firstName.charAt(0).toUpperCase()}
+                    </span>
+                  ))}
+                </div>
+                <h2>Ready to join {roomName}?</h2>
+                <p>
+                  {participants.length > 1
+                    ? `${participants.length - 1} other participant(s) are in the room. Start a call anytime.`
+                    : 'Share the invite link or wait for participants to join.'}
+                </p>
+                <button className="lobby-start-btn" onClick={handleQuickStartCall}>
+                  <PhoneCall size={18} />
+                  <span>Start Call Now</span>
+                </button>
+              </div>
+            </div>
+          )}
+
+          {isCallActive && isTranscriptionActive && latestTranscript && (
+            <div className="live-caption-banner">
+              <strong>{latestTranscript.speakerName}:</strong> {latestTranscript.text}
             </div>
           )}
         </div>
 
         {isCallActive && (
           <div className="room-controls">
-            <button className="control-btn" onClick={handleToggleAudio} title={isAudioEnabled ? "Mute Microphone" : "Unmute Microphone"}>
-              {isAudioEnabled ? <FaMicrophone /> : <FaMicrophoneSlash />}
-              <span>{isAudioEnabled ? "Mute" : "Unmute"}</span>
+            <button
+              className={`control-btn ${!isAudioEnabled ? 'is-off' : ''}`}
+              onClick={handleToggleAudio}
+              title={isAudioEnabled ? 'Mute Microphone' : 'Unmute Microphone'}
+            >
+              {isAudioEnabled ? <Mic size={20} /> : <MicOff size={20} />}
+              <span>{isAudioEnabled ? 'Mute' : 'Unmute'}</span>
             </button>
-            <button className="control-btn" onClick={handleToggleVideo} title={isVideoEnabled ? "Turn Off Camera" : "Turn On Camera"}>
-              {isVideoEnabled ? <FaVideo /> : <FaVideoSlash />}
-              <span>{isVideoEnabled ? "Stop" : "Start"}</span>
+
+            <button
+              className={`control-btn ${!isVideoEnabled ? 'is-off' : ''}`}
+              onClick={handleToggleVideo}
+              title={isVideoEnabled ? 'Turn Off Camera' : 'Turn On Camera'}
+            >
+              {isVideoEnabled ? <Video size={20} /> : <VideoOff size={20} />}
+              <span>{isVideoEnabled ? 'Camera' : 'Start Cam'}</span>
             </button>
+
+            <button
+              className={`control-btn ${isTranscriptionActive ? 'is-active' : ''}`}
+              onClick={handleToggleTranscription}
+              title={isTranscriptionActive ? 'Stop Live AI Transcription' : 'Start Live AI Transcription'}
+            >
+              <Captions size={20} />
+              <span>{isTranscriptionActive ? 'Captions On' : 'Captions'}</span>
+            </button>
+
             <button
               className="control-btn"
-              onClick={handleToggleTranscription}
-              style={isTranscriptionActive ? { backgroundColor: '#10b981', color: '#fff' } : undefined}
-              title={isTranscriptionActive ? "Stop Live AI Transcription" : "Start Live AI Transcription"}
+              onClick={() => {
+                setIsSidebarOpen(true);
+                setActiveTab('chat');
+              }}
+              title="Open Chat"
             >
-              <FaClosedCaptioning />
-              <span>{isTranscriptionActive ? "Captions On" : "Captions"}</span>
+              <MessageSquare size={20} />
+              <span>Chat</span>
             </button>
+
             <button
               className="control-btn"
               onClick={handleSendSummary}
               disabled={isSummarizing}
               title="Generate & Email AI Meeting Summary"
             >
-              <FaFileAlt />
-              <span>{isSummarizing ? "Sending..." : "Send Summary"}</span>
+              <FileText size={20} />
+              <span>{isSummarizing ? 'Sending...' : 'AI Summary'}</span>
             </button>
+
             <button className="control-btn hang-up" onClick={handleHangUp} title="End Call">
-              <FaPhoneSlash />
+              <PhoneOff size={20} />
+              <span>Leave</span>
             </button>
           </div>
         )}
       </main>
 
       <aside className="sidebar-area">
-        <div className="sidebar-header">
-          <h3 className="sidebar-title">
-            {activeTab === 'participants' ? 'Participants' : activeTab === 'chat' ? 'Chat' : 'AI Transcripts'}
-          </h3>
-        </div>
         <div className="sidebar-tabs">
           <button
             className={`tab-btn ${activeTab === 'participants' ? 'active' : ''}`}
             onClick={() => setActiveTab('participants')}
-            title="Show Participants List"
           >
-            <FaUsers /> <span>Participants</span>
+            <Users size={15} /> <span>Katılımcılar ({participants.length})</span>
           </button>
           <button
             className={`tab-btn ${activeTab === 'chat' ? 'active' : ''}`}
             onClick={() => setActiveTab('chat')}
-            title="Show Chat Window"
           >
-            <FaComment /> <span>Chat</span>
+            <MessageSquare size={15} /> <span>Sohbet</span>
           </button>
           <button
             className={`tab-btn ${activeTab === 'transcripts' ? 'active' : ''}`}
             onClick={() => setActiveTab('transcripts')}
-            title="Show Live AI Transcripts"
           >
-            <FaClosedCaptioning /> <span>Transcripts</span>
+            <Captions size={15} /> <span>AI Notları</span>
           </button>
         </div>
+
         <div className="sidebar-content">
           {activeTab === 'participants' ? (
             <ParticipantList
@@ -382,19 +684,19 @@ const RoomPage: React.FC = () => {
               onSendMessage={handleSendMessage}
             />
           ) : (
-            <div style={{ padding: '0.75rem', display: 'flex', flexDirection: 'column', gap: '0.65rem', overflowY: 'auto', height: '100%' }}>
+            <div className="transcripts-panel">
               {transcripts.length === 0 ? (
-                <p style={{ opacity: 0.7, fontSize: '0.9rem', textAlign: 'center', marginTop: '2rem' }}>
-                  No transcripts yet. Turn on "Captions" during a call to start live AI transcription.
+                <p className="transcripts-empty">
+                  No transcripts yet. Click <strong>Captions</strong> during a call to start live AI transcription.
                 </p>
               ) : (
-                transcripts.map(item => (
-                  <div key={item.id} style={{ padding: '0.5rem 0.75rem', borderRadius: '8px', background: 'rgba(148, 163, 184, 0.12)' }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.75rem', opacity: 0.75, marginBottom: '0.2rem' }}>
+                transcripts.map((item) => (
+                  <div key={item.id} className="transcript-card">
+                    <div className="transcript-meta">
                       <strong>{item.speakerName}</strong>
-                      <span>{new Date(item.spokenAt).toLocaleTimeString()}</span>
+                      <span>{new Date(item.spokenAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
                     </div>
-                    <div style={{ fontSize: '0.9rem' }}>{item.text}</div>
+                    <p>{item.text}</p>
                   </div>
                 ))
               )}
@@ -402,14 +704,6 @@ const RoomPage: React.FC = () => {
           )}
         </div>
       </aside>
-
-      <button
-        className="sidebar-toggle-btn"
-        onClick={() => setIsSidebarOpen(!isSidebarOpen)}
-        title={isSidebarOpen ? "Hide Panel" : "Show Panel"}
-      >
-        {isSidebarOpen ? <FaChevronRight /> : <FaChevronLeft />}
-      </button>
     </div>
   );
 };

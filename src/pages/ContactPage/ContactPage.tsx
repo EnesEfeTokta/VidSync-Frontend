@@ -1,23 +1,23 @@
 import React from 'react';
 import './ContactPageStyles.css';
 import "../../App.css";
-import { FaUser, FaEnvelope, FaPen, FaQuestionCircle, FaMapMarkerAlt } from 'react-icons/fa';
+import { User, Mail, Pen, HelpCircle, MapPin } from 'lucide-react';
 
 const contactMethods = [
   {
-    Icon: FaEnvelope,
+    Icon: Mail,
     title: 'Email',
     content: <a href="mailto:support@vidsync.com">support@vidsync.com</a>,
     note: 'We usually respond within 24 hours.',
   },
   {
-    Icon: FaQuestionCircle,
+    Icon: HelpCircle,
     title: 'Help Center',
     content: <a href="/faq">Visit our FAQ page.</a>,
     note: 'You can find your answer here.',
   },
   {
-    Icon: FaMapMarkerAlt,
+    Icon: MapPin,
     title: 'Our Office',
     content: <p>VidSync Technology Inc.</p>,
     note: 'Technopark, Istanbul, Turkey',
@@ -30,14 +30,14 @@ const formFields = [
     label: 'USERNAME',
     type: 'text',
     placeholder: 'Your full name',
-    Icon: FaUser,
+    Icon: User,
   },
   {
     id: 'email',
     label: 'EMAIL',
     type: 'email',
     placeholder: 'example@mail.com',
-    Icon: FaEnvelope,
+    Icon: Mail,
   }
 ];
 
@@ -80,7 +80,7 @@ const ContactPage: React.FC = () => {
             <div className="form-group">
               <label htmlFor="message">MESSAGE</label>
               <div className="input-wrapper">
-                <FaPen className="input-icon textarea-icon" />
+                <Pen className="input-icon textarea-icon" size={16} />
                 <textarea 
                   id="message" 
                   placeholder="Write your thoughts here..." 

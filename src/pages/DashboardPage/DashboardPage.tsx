@@ -1,36 +1,134 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { roomService } from '../../services/roomService';
-import type { Room } from '../../types/Room';
-import { FaPlus, FaVideo, FaArrowRight, FaFileAlt } from 'react-icons/fa';
-
+import { IS_MOCK_MODE, getRecommendedModel } from '../../services/mockData';
+import { useAuth } from '../../context/useAuth';
+import type { Room, ServerStats } from '../../types';
+import {
+  Plus,
+  Video,
+  ArrowRight,
+  FileText,
+  Link2,
+  Check,
+  Search,
+  Sparkles,
+  Calendar,
+  LogIn,
+  X,
+  Server,
+  Cpu,
+  HardDrive,
+  Activity,
+  Power,
+  Trash2,
+} from 'lucide-react';
 import './DashboardPageStyles.css';
 
-const DashboardPage: React.FC = () => {
+const QUICK_ROOM_PRESETS = ['Daily Standup', 'Client Sync', 'Design Review', 'Sprint Planning'];
+
+const DashboardPage = () => {
   const navigate = useNavigate();
+  const { user } = useAuth();
 
   const [rooms, setRooms] = useState<Room[]>([]);
-  const [isLoadingRooms, setIsLoadingRooms] = useState<boolean>(true);
-  const [isModalOpen, setIsModalOpen] = useState<boolean>(false);
-  const [roomName, setRoomName] = useState<string>('');
-  const [expiresDate, setExpiresDate] = useState<string>('');
+  const [serverStats, setServerStats] = useState<ServerStats | null>(null);
+  const [isLoadingRooms, setIsLoadingRooms] = useState(true);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [joinInput, setJoinInput] = useState('');
+  const [copiedRoomId, setCopiedRoomId] = useState<string | null>(null);
+  const [selectedSummaryRoom, setSelectedSummaryRoom] = useState<Room | null>(null);
 
-  const [isCreating, setIsCreating] = useState<boolean>(false);
+  const [isModalOpen, setIsModalOpen] = useState(false);
+  const [roomName, setRoomName] = useState('');
+  const [expiresDate, setExpiresDate] = useState('');
+  const [isCreating, setIsCreating] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    const fetchRooms = async () => {
+    const loadDashboard = async () => {
       try {
-        const data = await roomService.getRooms();
-        setRooms(data);
+        const [roomsData, statsData] = await Promise.all([
+          roomService.getRooms(),
+          roomService.getServerStats(),
+        ]);
+        setRooms(roomsData);
+        setServerStats(statsData);
       } catch (err) {
-        console.error("Failed to fetch rooms:", err);
+        console.error('Failed to load dashboard data:', err);
       } finally {
         setIsLoadingRooms(false);
       }
     };
-    fetchRooms();
+    loadDashboard();
   }, []);
+
+  const filteredRooms = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return rooms;
+    return rooms.filter(
+      (r) => r.name.toLowerCase().includes(q) || r.id.toLowerCase().includes(q)
+    );
+  }, [rooms, searchQuery]);
+
+  const activeRoomsCount = useMemo(
+    () => rooms.filter((r) => r.isActive !== false).length,
+    [rooms]
+  );
+
+  const summaryCount = useMemo(
+    () => rooms.filter((r) => Boolean(r.summary)).length,
+    [rooms]
+  );
+
+  const recommendation = useMemo(
+    () => (serverStats ? getRecommendedModel(serverStats.overallLoad) : null),
+    [serverStats]
+  );
+
+  const handleJoinByCode = (e: React.FormEvent) => {
+    e.preventDefault();
+    const raw = joinInput.trim();
+    if (!raw) return;
+    const match = raw.match(/\/rooms\/([^/?#]+)/i);
+    const targetId = match ? match[1] : raw;
+    navigate(`/rooms/${encodeURIComponent(targetId)}`);
+  };
+
+  const handleCopyInvite = async (roomId: string) => {
+    const inviteUrl = `${window.location.origin}/rooms/${roomId}`;
+    try {
+      await navigator.clipboard.writeText(inviteUrl);
+      setCopiedRoomId(roomId);
+      setTimeout(() => setCopiedRoomId((prev) => (prev === roomId ? null : prev)), 2000);
+    } catch {
+      // ignore clipboard errors
+    }
+  };
+
+  const handleToggleRoomStatus = async (room: Room) => {
+    const nextActive = room.isActive === false;
+    try {
+      const updated = await roomService.toggleRoomActive(room.id, nextActive);
+      setRooms(updated);
+    } catch (err) {
+      console.error('Failed to update room status:', err);
+    }
+  };
+
+  const handleDeleteRoom = async (roomId: string) => {
+    try {
+      const updated = await roomService.deleteRoom(roomId);
+      setRooms(updated);
+    } catch (err) {
+      console.error('Failed to delete room:', err);
+    }
+  };
+
+  const handleSimulateLoad = (load: number) => {
+    const nextStats = roomService.simulateServerLoad(load);
+    setServerStats(nextStats);
+  };
 
   const handleCreateRoomSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -47,8 +145,8 @@ const DashboardPage: React.FC = () => {
       });
       navigate(`/rooms/${newRoom.id}`);
     } catch (err) {
-      console.error("Error creating room:", err);
-      setError("Failed to create room. Please check the room name or expiration date.");
+      console.error('Error creating room:', err);
+      setError('Failed to create room. Please check the room name or expiration date.');
     } finally {
       setIsCreating(false);
     }
@@ -61,84 +159,279 @@ const DashboardPage: React.FC = () => {
     setError(null);
   };
 
+  const getLoadLevelClass = (load: number) => {
+    if (load >= 75) return 'load-high';
+    if (load >= 45) return 'load-medium';
+    return 'load-low';
+  };
+
   return (
     <>
       <div className="dashboard-page-container">
-        <header className="dashboard-header">
-          <div>
-            <h1>Dashboard</h1>
-            <p>Welcome! Manage your AI-powered video meeting rooms.</p>
-          </div>
-          <button className="create-room-btn" onClick={() => setIsModalOpen(true)}>
-            <FaPlus /> Create New Room
-          </button>
-        </header>
+        <section className="dashboard-hero">
+          <div className="hero-text">
+            <span className="hero-eyebrow">
+              <Sparkles size={14} /> On-Premise AI Video Workspace
+            </span>
+            <h1>Welcome back, {user?.firstName || 'there'}</h1>
+            <p>Start an instant meeting, join with a room code, or monitor your company cloud node.</p>
 
-        <main className="dashboard-content">
-          <h2>My Rooms</h2>
+            <div className="hero-stats">
+              <div className="stat-pill">
+                <strong>{activeRoomsCount}</strong>
+                <span>Active Rooms</span>
+              </div>
+              <div className="stat-pill">
+                <strong>{summaryCount}</strong>
+                <span>AI Summaries</span>
+              </div>
+              {serverStats && (
+                <div className="stat-pill">
+                  <strong>%{serverStats.overallLoad}</strong>
+                  <span>Server Load</span>
+                </div>
+              )}
+            </div>
+          </div>
+
+          <div className="hero-actions-card">
+            <button className="create-room-btn" onClick={() => setIsModalOpen(true)}>
+              <Plus size={18} />
+              <span>Create New Meeting Room</span>
+            </button>
+
+            <div className="divider-label">
+              <span>or join an existing room</span>
+            </div>
+
+            <form className="join-code-form" onSubmit={handleJoinByCode}>
+              <div className="join-input-wrap">
+                <LogIn size={16} className="join-input-icon" />
+                <input
+                  type="text"
+                  placeholder="Enter Room ID or paste invite link..."
+                  value={joinInput}
+                  onChange={(e) => setJoinInput(e.target.value)}
+                />
+              </div>
+              <button type="submit" className="join-submit-btn" disabled={!joinInput.trim()}>
+                Join
+              </button>
+            </form>
+          </div>
+        </section>
+
+        {serverStats && (
+          <section className="server-telemetry-panel">
+            <div className="telemetry-header">
+              <div className="telemetry-title">
+                <span className="telemetry-icon">
+                  <Server size={18} />
+                </span>
+                <div>
+                  <h3>Company Private Cloud Telemetry</h3>
+                  <p>{serverStats.nodeName} · Self-Hosted AI Appliance</p>
+                </div>
+              </div>
+
+              {IS_MOCK_MODE && (
+                <div className="load-simulator">
+                  <span>Simulate Load:</span>
+                  <button type="button" onClick={() => handleSimulateLoad(28)}>
+                    Low (28%)
+                  </button>
+                  <button type="button" onClick={() => handleSimulateLoad(58)}>
+                    Medium (58%)
+                  </button>
+                  <button type="button" onClick={() => handleSimulateLoad(86)}>
+                    High (86%)
+                  </button>
+                </div>
+              )}
+            </div>
+
+            <div className="telemetry-grid">
+              <div className="telemetry-metric">
+                <div className="metric-label">
+                  <span><Cpu size={14} /> CPU Usage</span>
+                  <strong>{serverStats.cpuPercent}%</strong>
+                </div>
+                <div className="metric-bar">
+                  <div
+                    className={`metric-fill ${getLoadLevelClass(serverStats.cpuPercent)}`}
+                    style={{ width: `${serverStats.cpuPercent}%` }}
+                  />
+                </div>
+              </div>
+
+              <div className="telemetry-metric">
+                <div className="metric-label">
+                  <span><Activity size={14} /> GPU / AI VRAM</span>
+                  <strong>{serverStats.gpuPercent}%</strong>
+                </div>
+                <div className="metric-bar">
+                  <div
+                    className={`metric-fill ${getLoadLevelClass(serverStats.gpuPercent)}`}
+                    style={{ width: `${serverStats.gpuPercent}%` }}
+                  />
+                </div>
+              </div>
+
+              <div className="telemetry-metric">
+                <div className="metric-label">
+                  <span><HardDrive size={14} /> Memory (RAM)</span>
+                  <strong>{serverStats.ramPercent}%</strong>
+                </div>
+                <div className="metric-bar">
+                  <div
+                    className={`metric-fill ${getLoadLevelClass(serverStats.ramPercent)}`}
+                    style={{ width: `${serverStats.ramPercent}%` }}
+                  />
+                </div>
+              </div>
+
+              <div className="telemetry-recommendation">
+                <span className="rec-label">Recommended AI Model</span>
+                <strong>{recommendation?.model.name}</strong>
+                <p>{recommendation?.reason}</p>
+              </div>
+            </div>
+          </section>
+        )}
+
+        <section className="dashboard-content">
+          <div className="content-toolbar">
+            <div>
+              <h2>Your Meeting Rooms</h2>
+              <p className="toolbar-sub">Manage, close, delete, or enter your Skype-style video rooms.</p>
+            </div>
+            <div className="search-box">
+              <Search size={16} className="search-icon" />
+              <input
+                type="text"
+                placeholder="Search rooms..."
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+              />
+            </div>
+          </div>
 
           {isLoadingRooms ? (
             <div className="no-rooms-placeholder">
               <p>Loading rooms...</p>
             </div>
-          ) : rooms.length === 0 ? (
+          ) : filteredRooms.length === 0 ? (
             <div className="no-rooms-placeholder">
-              <FaVideo size={40} style={{ marginBottom: '1rem' }} />
-              <p>You haven't created any rooms yet.</p>
-              <p>Click "Create New Room" to get started.</p>
+              <Video size={42} className="empty-icon" />
+              <h3>{searchQuery ? 'No matching rooms found' : "You haven't created any rooms yet"}</h3>
+              <p>
+                {searchQuery
+                  ? 'Try a different search term or create a new room.'
+                  : 'Create your first room in seconds and invite participants.'}
+              </p>
+              {!searchQuery && (
+                <button className="create-room-btn" onClick={() => setIsModalOpen(true)}>
+                  <Plus size={16} /> Create New Room
+                </button>
+              )}
             </div>
           ) : (
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: '1rem', marginTop: '1rem' }}>
-              {rooms.map((room) => (
-                <div
-                  key={room.id}
-                  style={{
-                    border: '1px solid var(--border-color, #e2e8f0)',
-                    borderRadius: '10px',
-                    padding: '1.25rem',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    justifyContent: 'space-between',
-                    gap: '0.75rem',
-                    background: 'var(--card-bg, #ffffff)',
-                  }}
-                >
-                  <div>
-                    <h3 style={{ margin: '0 0 0.35rem 0', fontSize: '1.1rem' }}>{room.name}</h3>
-                    {room.createdAt && (
-                      <p style={{ margin: 0, fontSize: '0.85rem', opacity: 0.7 }}>
-                        Created: {new Date(room.createdAt).toLocaleDateString()}
-                      </p>
-                    )}
-                    {room.summary && (
-                      <p style={{ margin: '0.5rem 0 0 0', fontSize: '0.85rem', display: 'flex', alignItems: 'center', gap: '0.35rem', color: '#10b981' }}>
-                        <FaFileAlt /> AI Summary available
-                      </p>
-                    )}
-                  </div>
-                  <button
-                    className="create-room-btn"
-                    style={{ justifyContent: 'center' }}
-                    onClick={() => navigate(`/rooms/${room.id}`)}
-                  >
-                    Join Room <FaArrowRight />
-                  </button>
-                </div>
-              ))}
+            <div className="rooms-grid">
+              {filteredRooms.map((room) => {
+                const isClosed = room.isActive === false;
+                return (
+                  <article key={room.id} className={`room-card ${isClosed ? 'room-closed' : ''}`}>
+                    <div className="room-card-top">
+                      <span className={`room-status-badge ${isClosed ? 'closed' : ''}`}>
+                        <span className="status-dot" />
+                        {isClosed ? 'Closed' : 'Active'}
+                      </span>
+
+                      <div className="room-card-actions">
+                        <button
+                          type="button"
+                          className="copy-link-btn"
+                          onClick={() => handleCopyInvite(room.id)}
+                          title="Copy invite link"
+                        >
+                          {copiedRoomId === room.id ? <Check size={14} /> : <Link2 size={14} />}
+                        </button>
+                        <button
+                          type="button"
+                          className="icon-action-btn"
+                          onClick={() => handleToggleRoomStatus(room)}
+                          title={isClosed ? 'Reopen Room' : 'Close Room'}
+                        >
+                          <Power size={14} />
+                        </button>
+                        <button
+                          type="button"
+                          className="icon-action-btn danger"
+                          onClick={() => handleDeleteRoom(room.id)}
+                          title="Delete Room"
+                        >
+                          <Trash2 size={14} />
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="room-card-body">
+                      <h3>{room.name}</h3>
+                      <div className="room-meta">
+                        {room.createdAt && (
+                          <span>
+                            <Calendar size={13} /> {new Date(room.createdAt).toLocaleDateString()}
+                          </span>
+                        )}
+                        <span className="room-id-chip" title={room.id}>
+                          ID: {room.id}
+                        </span>
+                      </div>
+
+                      {room.summary && (
+                        <button
+                          type="button"
+                          className="summary-preview-btn"
+                          onClick={() => setSelectedSummaryRoom(room)}
+                        >
+                          <FileText size={14} />
+                          <span>View AI Summary</span>
+                        </button>
+                      )}
+                    </div>
+
+                    <button
+                      className="join-room-btn"
+                      disabled={isClosed}
+                      onClick={() => navigate(`/rooms/${room.id}`)}
+                    >
+                      <span>{isClosed ? 'Room Closed' : 'Join Room'}</span>
+                      {!isClosed && <ArrowRight size={16} />}
+                    </button>
+                  </article>
+                );
+              })}
             </div>
           )}
-        </main>
+        </section>
       </div>
 
       {isModalOpen && (
         <div className="modal-overlay" onClick={handleCancel}>
           <div className="modal-content" onClick={(e) => e.stopPropagation()}>
             <div className="modal-header">
-              <h3>New Meeting Room</h3>
-              <button className="close-button" onClick={handleCancel}>&times;</button>
+              <div>
+                <h3>New Meeting Room</h3>
+                <p className="modal-subtitle">Set up a room and jump straight in.</p>
+              </div>
+              <button className="close-button" onClick={handleCancel} aria-label="Close">
+                <X size={20} />
+              </button>
             </div>
+
             <form onSubmit={handleCreateRoomSubmit} className="modal-body">
               {error && <p className="error-message">{error}</p>}
+
               <div className="form-group">
                 <label htmlFor="roomName">Room Name</label>
                 <input
@@ -151,7 +444,20 @@ const DashboardPage: React.FC = () => {
                   required
                   disabled={isCreating}
                 />
+                <div className="preset-chips">
+                  {QUICK_ROOM_PRESETS.map((preset) => (
+                    <button
+                      key={preset}
+                      type="button"
+                      className="preset-chip"
+                      onClick={() => setRoomName(preset)}
+                    >
+                      {preset}
+                    </button>
+                  ))}
+                </div>
               </div>
+
               <div className="form-group">
                 <label htmlFor="expiresDate">Expiry Date (Optional)</label>
                 <input
@@ -163,15 +469,57 @@ const DashboardPage: React.FC = () => {
                   disabled={isCreating}
                 />
               </div>
+
               <div className="modal-footer">
-                <button type="button" className="btn secondary" onClick={handleCancel} disabled={isCreating}>
+                <button
+                  type="button"
+                  className="btn secondary"
+                  onClick={handleCancel}
+                  disabled={isCreating}
+                >
                   Cancel
                 </button>
                 <button type="submit" className="btn primary" disabled={isCreating}>
-                  {isCreating ? 'Creating...' : 'Create'}
+                  {isCreating ? 'Creating...' : 'Create & Join'}
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {selectedSummaryRoom && (
+        <div className="modal-overlay" onClick={() => setSelectedSummaryRoom(null)}>
+          <div className="modal-content" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header">
+              <div>
+                <h3>AI Meeting Summary</h3>
+                <p className="modal-subtitle">{selectedSummaryRoom.name}</p>
+              </div>
+              <button
+                className="close-button"
+                onClick={() => setSelectedSummaryRoom(null)}
+                aria-label="Close"
+              >
+                <X size={20} />
+              </button>
+            </div>
+            <div className="summary-modal-body">
+              <p>{selectedSummaryRoom.summary}</p>
+            </div>
+            <div className="modal-footer">
+              <button
+                type="button"
+                className="btn primary"
+                onClick={() => {
+                  const id = selectedSummaryRoom.id;
+                  setSelectedSummaryRoom(null);
+                  navigate(`/rooms/${id}`);
+                }}
+              >
+                Open Room
+              </button>
+            </div>
           </div>
         </div>
       )}

@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
-import type { RegisterData } from '../types/RegisterData';
-import { useAuth } from '../context/AuthContext';
+import type { RegisterData } from '../types';
+import { useAuth } from '../context/useAuth';
 
 import '../pages/RegisterPage/RegisterPageStyles.css';
 

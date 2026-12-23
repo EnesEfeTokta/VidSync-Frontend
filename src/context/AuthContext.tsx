@@ -1,103 +1,73 @@
-import React, { createContext, useState, useContext, useEffect } from 'react';
-import type { ReactNode } from 'react';
-import axios from 'axios';
-import type { User } from '../types/User';
-import type { LoginData } from '../types/LoginData';
-import type { RegisterData } from '../types/RegisterData';
+import { useState, useEffect, type ReactNode } from 'react';
+import type { User, LoginData, RegisterData } from '../types';
 import { authService } from '../services/authService';
-import type { AuthContextType } from '../types/AuthContextType';
+import { AuthContext } from './useAuth';
 
-const AuthContext = createContext<AuthContextType | undefined>(undefined);
-
-interface AuthProviderProps {
-  children: ReactNode;
-}
-
-export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
+export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
-  const [token, setToken] = useState<string | null>(null);
-  const [isLoading, setIsLoading] = useState(true);
+  const [token, setToken] = useState<string | null>(() => localStorage.getItem('authToken'));
+  const [isLoading, setIsLoading] = useState(() => !!localStorage.getItem('authToken'));
 
   useEffect(() => {
-    const initializeAuth = async () => {
-      const storedToken = localStorage.getItem('authToken');
-      if (storedToken) {
-        try {
-          setToken(storedToken);
-          axios.defaults.headers.common['Authorization'] = `Bearer ${storedToken}`;
+    const storedToken = localStorage.getItem('authToken');
+    if (!storedToken) return;
 
-          const userData = await authService.me();
-          setUser(userData);
-
-        } catch (error) {
-          console.error("Failed to restore session, token might be invalid:", error);
-          localStorage.removeItem('authToken');
+    let active = true;
+    authService
+      .me()
+      .then((userData) => {
+        if (active) setUser(userData);
+      })
+      .catch((error) => {
+        console.error('Failed to restore session, token might be invalid:', error);
+        localStorage.removeItem('authToken');
+        if (active) {
           setToken(null);
           setUser(null);
-          delete axios.defaults.headers.common['Authorization'];
         }
-      }
-      setIsLoading(false);
-    };
+      })
+      .finally(() => {
+        if (active) setIsLoading(false);
+      });
 
-    initializeAuth();
+    return () => {
+      active = false;
+    };
   }, []);
 
   const login = async (data: LoginData) => {
-    try {
-      const response = await authService.login(data);
-      setUser(response.user);
-      setToken(response.token);
-      localStorage.setItem('authToken', response.token);
-
-      axios.defaults.headers.common['Authorization'] = `Bearer ${response.token}`;
-    } catch (error) {
-      console.error('Login failed:', error);
-      throw error;
-    }
+    const response = await authService.login(data);
+    localStorage.setItem('authToken', response.token);
+    setUser(response.user);
+    setToken(response.token);
   };
 
   const register = async (data: RegisterData) => {
-    try {
-      const response = await authService.register(data);
-      setUser(response.user);
-      setToken(response.token);
-      localStorage.setItem('authToken', response.token);
-      axios.defaults.headers.common['Authorization'] = `Bearer ${response.token}`;
-    } catch (error) {
-      console.error('Registration failed:', error);
-      throw error;
-    }
+    const response = await authService.register(data);
+    localStorage.setItem('authToken', response.token);
+    setUser(response.user);
+    setToken(response.token);
   };
 
   const logout = () => {
+    localStorage.removeItem('authToken');
     setUser(null);
     setToken(null);
-    localStorage.removeItem('authToken');
-    delete axios.defaults.headers.common['Authorization'];
-  };
-  
-  const value: AuthContextType = {
-    user,
-    token,
-    login,
-    register,
-    logout,
-    isAuthenticated: !!token,
-    isLoading,
   };
 
-  if (isLoading) {
-    return <div>Loading session...</div>;
-  }
-
-  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
-};
-
-export const useAuth = () => {
-  const context = useContext(AuthContext);
-  if (!context) {
-    throw new Error('useAuth must be used within an AuthProvider');
-  }
-  return context;
-};
+  return (
+    <AuthContext.Provider
+      value={{
+        user,
+        token,
+        login,
+        register,
+        logout,
+        isAuthenticated: !!token,
+        isLoading,
+      }}
+    >
+      {children}
+    </AuthContext.Provider>
+  );
+}

@@ -1,8 +1,11 @@
 import React, { useState, useRef, useEffect } from 'react';
 import styles from './ChatBotMessageInput.module.css';
-import type { MessageInputProps } from '../../types/MessageInputProps';
 
-const ChatBotMessageInput: React.FC<MessageInputProps> = ({ onSendMessage }) => {
+interface ChatBotMessageInputProps {
+  onSendMessage: (messageText: string) => void;
+}
+
+const ChatBotMessageInput: React.FC<ChatBotMessageInputProps> = ({ onSendMessage }) => {
   const [inputValue, setInputValue] = useState('');
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 

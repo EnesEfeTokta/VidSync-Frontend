@@ -1,9 +1,14 @@
-import axios from "axios";
-import type { CreateRoomPayload } from "../types/CreateRoomPayload";
-import type { Room } from "../types/Room";
-
-const BASE_URL = import.meta.env.VITE_API_URL;
-const API_URL = `${BASE_URL}/api`;
+import { apiRequest } from "./api";
+import {
+  IS_MOCK_MODE,
+  getMockMessages,
+  getMockRooms,
+  getMockServerStats,
+  getMockTranscripts,
+  saveMockRooms,
+  setMockServerLoad,
+} from "./mockData";
+import type { ChatMessage, CreateRoomPayload, Room, ServerStats } from "../types";
 
 export interface TranscriptSegment {
   id: string;
@@ -15,74 +20,96 @@ export interface TranscriptSegment {
   speakerName: string;
 }
 
-const getAuthHeaders = () => {
-  const token = localStorage.getItem("authToken");
-  if (!token) {
-    throw new Error("No auth token found");
-  }
-  return {
-    Authorization: `Bearer ${token}`,
-  };
-};
-
-const getRooms = async (): Promise<Room[]> => {
-  const response = await axios.get<Room[]>(`${API_URL}/rooms`, {
-    headers: getAuthHeaders(),
-  });
-  return response.data;
-};
-
-const getRoom = async (roomId: string): Promise<Room> => {
-  const response = await axios.get<Room>(`${API_URL}/rooms/${roomId}`, {
-    headers: getAuthHeaders(),
-  });
-  return response.data;
-};
-
-const createRoom = async (payload: CreateRoomPayload): Promise<Room> => {
-  const response = await axios.post<Room>(`${API_URL}/rooms`, payload, {
-    headers: getAuthHeaders(),
-  });
-  return response.data;
-};
-
-const getRoomTranscripts = async (roomId: string): Promise<TranscriptSegment[]> => {
-  const response = await axios.get<TranscriptSegment[]>(
-    `${API_URL}/rooms/${roomId}/transcripts`,
-    { headers: getAuthHeaders() }
-  );
-  return response.data;
-};
-
-export const sendMeetingSummary = async (roomId: string, token: string): Promise<void> => {
-  if (!BASE_URL) {
-    throw new Error("API base URL is not configured in environment variables (VITE_API_URL).");
-  }
-
-  const response = await fetch(`${API_URL}/rooms/${roomId}/summarize`, {
-    method: 'POST',
-    headers: {
-      'Authorization': `Bearer ${token}`,
-      'Content-Type': 'application/json',
-    },
-  });
-
-  if (!response.ok) {
-    let errorMessage = `Summary could not be sent. Server status: ${response.status} ${response.statusText}`;
-    try {
-      const errorData = await response.json();
-      if (errorData.message) errorMessage = errorData.message;
-    } catch {
-      // ignore JSON parse error
-    }
-    throw new Error(errorMessage);
-  }
-};
-
 export const roomService = {
-  getRooms,
-  getRoom,
-  createRoom,
-  getRoomTranscripts,
-  sendMeetingSummary,
+  getRooms: async (): Promise<Room[]> => {
+    if (IS_MOCK_MODE) return getMockRooms();
+    return apiRequest<Room[]>("/api/rooms");
+  },
+
+  getRoom: async (roomId: string): Promise<Room> => {
+    if (IS_MOCK_MODE) {
+      const rooms = getMockRooms();
+      return (
+        rooms.find((r) => r.id === roomId) ?? {
+          id: roomId,
+          name: `Room ${roomId}`,
+          createdAt: new Date().toISOString(),
+          isActive: true,
+        }
+      );
+    }
+    return apiRequest<Room>(`/api/rooms/${roomId}`);
+  },
+
+  createRoom: async (payload: CreateRoomPayload): Promise<Room> => {
+    if (IS_MOCK_MODE) {
+      const newRoom: Room = {
+        id: `room-${Date.now()}`,
+        name: payload.name,
+        createdAt: new Date().toISOString(),
+        expiresAt: payload.expiresAt ?? null,
+        isActive: true,
+        summary: null,
+      };
+      const rooms = getMockRooms();
+      saveMockRooms([newRoom, ...rooms]);
+      return newRoom;
+    }
+    return apiRequest<Room>("/api/rooms", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  },
+
+  toggleRoomActive: async (roomId: string, isActive: boolean): Promise<Room[]> => {
+    if (IS_MOCK_MODE) {
+      const updated = getMockRooms().map((room) =>
+        room.id === roomId ? { ...room, isActive } : room
+      );
+      saveMockRooms(updated);
+      return updated;
+    }
+    await apiRequest<void>(`/api/rooms/${roomId}/status`, {
+      method: "PATCH",
+      body: JSON.stringify({ isActive }),
+    });
+    return apiRequest<Room[]>("/api/rooms");
+  },
+
+  deleteRoom: async (roomId: string): Promise<Room[]> => {
+    if (IS_MOCK_MODE) {
+      const updated = getMockRooms().filter((room) => room.id !== roomId);
+      saveMockRooms(updated);
+      return updated;
+    }
+    await apiRequest<void>(`/api/rooms/${roomId}`, { method: "DELETE" });
+    return apiRequest<Room[]>("/api/rooms");
+  },
+
+  getRoomMessages: async (roomId: string): Promise<ChatMessage[]> => {
+    if (IS_MOCK_MODE) return getMockMessages(roomId);
+    return apiRequest<ChatMessage[]>(`/api/rooms/${roomId}/messages`);
+  },
+
+  getRoomTranscripts: async (roomId: string): Promise<TranscriptSegment[]> => {
+    if (IS_MOCK_MODE) return getMockTranscripts(roomId);
+    return apiRequest<TranscriptSegment[]>(`/api/rooms/${roomId}/transcripts`);
+  },
+
+  sendMeetingSummary: async (roomId: string, modelId?: string): Promise<void> => {
+    if (IS_MOCK_MODE) return;
+    return apiRequest<void>(`/api/rooms/${roomId}/summarize`, {
+      method: "POST",
+      body: modelId ? JSON.stringify({ modelId }) : undefined,
+    });
+  },
+
+  getServerStats: async (): Promise<ServerStats> => {
+    if (IS_MOCK_MODE) return getMockServerStats();
+    return apiRequest<ServerStats>("/api/system/server-stats");
+  },
+
+  simulateServerLoad: (load: number): ServerStats => {
+    return setMockServerLoad(load);
+  },
 };

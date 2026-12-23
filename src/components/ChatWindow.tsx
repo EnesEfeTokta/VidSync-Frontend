@@ -1,14 +1,7 @@
 import React, { useEffect, useRef } from 'react';
-import { FaPaperPlane } from 'react-icons/fa';
+import { Send } from 'lucide-react';
+import type { ChatMessage } from '../types';
 import './ChatWindow.css';
-
-interface ChatMessage {
-  id: string;
-  content: string;
-  sentAt: string;
-  senderId: string;
-  senderName: string;
-}
 
 interface ChatWindowProps {
   messages: ChatMessage[];
@@ -71,7 +64,7 @@ const ChatWindow: React.FC<ChatWindowProps> = ({
           autoComplete="off"
         />
         <button type="submit" disabled={!newMessage.trim()} title="Gönder">
-          <FaPaperPlane />
+          <Send size={16} />
         </button>
       </form>
     </div>

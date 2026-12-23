@@ -1,5 +1,6 @@
 import * as signalR from "@microsoft/signalr";
 import { HubConnectionState } from "@microsoft/signalr";
+import { IS_MOCK_MODE, getMockUser } from "./mockData";
 
 export interface SpeakerInfo {
   speakerId: string;
@@ -7,12 +8,22 @@ export interface SpeakerInfo {
   spokenAt: string;
 }
 
+type TranscriptCallback = (text: string, isFinal: boolean, speakerInfo: SpeakerInfo) => void;
+
+const MOCK_LIVE_LINES = [
+  "Şu an canlı yapay zeka altyazı demosu aktif.",
+  "Backend bağlandığında gerçek zamanlı ses dökümü buradan akacaktır.",
+  "Toplantı özeti özelliği konuşma kayıtlarını e-posta olarak gönderir.",
+];
+
 class TranscriptionService {
   private connection: signalR.HubConnection;
   private token: string | null = null;
   private recordingTimer: number | null = null;
   private activeRecorder: MediaRecorder | null = null;
   private isRecording = false;
+  private mockCallback: TranscriptCallback | null = null;
+  private mockLineIndex = 0;
 
   constructor() {
     const hubUrl = `${import.meta.env.VITE_API_URL}/transcriptionhub`;
@@ -25,6 +36,10 @@ class TranscriptionService {
   }
 
   public async connect(authToken: string): Promise<void> {
+    if (IS_MOCK_MODE) {
+      this.token = authToken;
+      return;
+    }
     if (this.connection.state === HubConnectionState.Connected) {
       return;
     }
@@ -34,36 +49,62 @@ class TranscriptionService {
 
   public async disconnect(): Promise<void> {
     this.stopRecording();
-    if (this.connection.state !== HubConnectionState.Connected) {
+    if (IS_MOCK_MODE || this.connection.state !== HubConnectionState.Connected) {
       return;
     }
     await this.connection.stop();
   }
 
   public async joinSession(sessionId: string): Promise<void> {
+    if (IS_MOCK_MODE) return;
     if (this.connection.state === HubConnectionState.Connected) {
       await this.connection.invoke("JoinSession", sessionId);
     }
   }
 
   public async leaveSession(sessionId: string): Promise<void> {
+    if (IS_MOCK_MODE) return;
     if (this.connection.state === HubConnectionState.Connected) {
       await this.connection.invoke("LeaveSession", sessionId);
     }
   }
 
-  public onReceiveTranscript(
-    callback: (text: string, isFinal: boolean, speakerInfo: SpeakerInfo) => void
-  ): void {
+  public onReceiveTranscript(callback: TranscriptCallback): void {
+    if (IS_MOCK_MODE) {
+      this.mockCallback = callback;
+      return;
+    }
     this.connection.on("ReceiveTranscript", callback);
   }
 
   public offReceiveTranscript(): void {
+    if (IS_MOCK_MODE) {
+      this.mockCallback = null;
+      return;
+    }
     this.connection.off("ReceiveTranscript");
   }
 
   public startRecording(sessionId: string, stream: MediaStream, language = "tr-TR"): void {
     if (this.isRecording) return;
+
+    if (IS_MOCK_MODE) {
+      this.isRecording = true;
+      const emitLine = () => {
+        if (!this.isRecording || !this.mockCallback) return;
+        const user = getMockUser();
+        const text = MOCK_LIVE_LINES[this.mockLineIndex % MOCK_LIVE_LINES.length];
+        this.mockLineIndex += 1;
+        this.mockCallback(text, true, {
+          speakerId: user.id,
+          speakerName: user.firstName,
+          spokenAt: new Date().toISOString(),
+        });
+      };
+      emitLine();
+      this.recordingTimer = window.setInterval(emitLine, 4000);
+      return;
+    }
 
     const audioTracks = stream.getAudioTracks();
     if (audioTracks.length === 0) {
@@ -122,6 +163,7 @@ class TranscriptionService {
     this.isRecording = false;
     if (this.recordingTimer !== null) {
       clearTimeout(this.recordingTimer);
+      clearInterval(this.recordingTimer);
       this.recordingTimer = null;
     }
     if (this.activeRecorder && this.activeRecorder.state === "recording") {

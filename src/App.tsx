@@ -1,28 +1,31 @@
-import { Routes, Route, Navigate } from "react-router-dom";
+import { Routes, Route, Navigate, useLocation } from "react-router-dom";
 import Header from "./components/Header";
 import Footer from "./components/Footer";
 import ChatWidget from "./components/ChatBot/ChatBotWidget";
 import Home from "./pages/HomePage/HomePage";
 import About from "./pages/AboutPage/AboutPage";
 import Pricing from "./pages/PricingPage/PricingPage";
-import LoginPage from './pages/LoginPage/LoginPage';
-import RegisterPage from './pages/RegisterPage/RegisterPage';
-import DashboardPage from './pages/DashboardPage/DashboardPage';
+import LoginPage from "./pages/LoginPage/LoginPage";
+import RegisterPage from "./pages/RegisterPage/RegisterPage";
+import DashboardPage from "./pages/DashboardPage/DashboardPage";
 import FAQ from "./pages/FAQPage/FAQPage";
 import Contact from "./pages/ContactPage/ContactPage";
-import RoomPage from './pages/RoomPage/RoomPage';
+import RoomPage from "./pages/RoomPage/RoomPage";
 import ProtectedRoute from "./router/ProtectedRoute";
 import { ThemeProvider } from "./context/ThemeContext";
 import "./App.css";
 
 function App() {
+  const { pathname } = useLocation();
+  const isRoomView = pathname.startsWith("/rooms/");
+
   return (
     <ThemeProvider>
       <div
         className="app-container"
         style={{ display: "flex", flexDirection: "column", minHeight: "100vh" }}
       >
-        <Header />
+        {!isRoomView && <Header />}
 
         <main style={{ flex: 1 }}>
           <Routes>
@@ -43,8 +46,7 @@ function App() {
           </Routes>
         </main>
 
-        <Footer />
-
+        {!isRoomView && <Footer />}
         <ChatWidget />
       </div>
     </ThemeProvider>

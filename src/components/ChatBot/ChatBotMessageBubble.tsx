@@ -1,16 +1,17 @@
-import React from 'react';
+import type { ChatBotMessage } from '../../types';
 import styles from './ChatBotMessageBubble.module.css';
-import type { MessageBubbleProps } from '../../types/MessageBubbleProps';
 
-const ChatBotMessageBubble: React.FC<MessageBubbleProps> = ({ message }) => {
+interface ChatBotMessageBubbleProps {
+  message: ChatBotMessage;
+}
+
+const ChatBotMessageBubble = ({ message }: ChatBotMessageBubbleProps) => {
   const isUser = message.sender === 'user';
   const containerClass = isUser ? styles.user : styles.bot;
 
   return (
     <div className={`${styles.ChatBotMessageBubble} ${containerClass}`}>
-      <div className={styles.bubble}>
-        {message.text}
-      </div>
+      <div className={styles.bubble}>{message.text}</div>
     </div>
   );
 };

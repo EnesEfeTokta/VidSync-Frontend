@@ -1,10 +1,10 @@
-import React, { useContext } from "react";
+import React from "react";
 import { Link } from "react-router-dom";
-import { ThemeContext } from "../context/ThemeContext";
+import { useTheme } from "../context/useTheme";
 import { Facebook, Twitter, Instagram } from "lucide-react";
 
 const Footer: React.FC = () => {
-  const { theme } = useContext(ThemeContext);
+  const { theme } = useTheme();
 
   return (
     <footer className={`footer ${theme === "dark" ? "dark" : "light"}`}>
