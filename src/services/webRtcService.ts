@@ -1,12 +1,16 @@
 import { signalrService } from './signalrService';
 
-let peerConnection: RTCPeerConnection | null = null;
-let localStream: MediaStream | null = null;
-let remoteStream: MediaStream | null = null;
-let onRemoteStreamCallback: ((stream: MediaStream) => void) | null = null;
-const iceCandidateQueue: RTCIceCandidateInit[] = [];
+interface PeerState {
+  pc: RTCPeerConnection;
+  remoteStream: MediaStream;
+  iceCandidateQueue: RTCIceCandidateInit[];
+  onStreamReceived: (stream: MediaStream) => void;
+}
 
-const ICE_SERVERS = {
+const peers = new Map<string, PeerState>();
+let localStream: MediaStream | null = null;
+
+const ICE_SERVERS: RTCConfiguration = {
   iceServers: [
     { urls: 'stun:stun.l.google.com:19302' },
     { urls: 'stun:stun1.l.google.com:19302' },
@@ -55,29 +59,53 @@ const startLocalStream = async (): Promise<MediaStream> => {
   }
 };
 
+const closePeerConnection = (targetUserId: string) => {
+  const peer = peers.get(targetUserId);
+  if (!peer) return;
+
+  peer.pc.ontrack = null;
+  peer.pc.onicecandidate = null;
+  peer.pc.onconnectionstatechange = null;
+  peer.pc.getTransceivers().forEach(transceiver => transceiver.stop());
+  peer.pc.close();
+  peer.remoteStream.getTracks().forEach(track => track.stop());
+  peers.delete(targetUserId);
+};
+
 const createPeerConnection = (onStreamReceived: (stream: MediaStream) => void, targetUserId: string) => {
   if (!targetUserId) {
     console.error("Target user ID is undefined for peer connection.");
     return;
   }
-  if (peerConnection) {
-    closeConnection();
+  if (peers.has(targetUserId)) {
+    closePeerConnection(targetUserId);
   }
 
-  peerConnection = new RTCPeerConnection(ICE_SERVERS);
-  remoteStream = new MediaStream();
-  onRemoteStreamCallback = onStreamReceived;
+  const pc = new RTCPeerConnection(ICE_SERVERS);
+  const remoteStream = new MediaStream();
+  const peerState: PeerState = {
+    pc,
+    remoteStream,
+    iceCandidateQueue: [],
+    onStreamReceived,
+  };
+  peers.set(targetUserId, peerState);
 
-  peerConnection.ontrack = (event) => {
-    event.streams[0].getTracks().forEach(track => {
-      remoteStream!.addTrack(track);
-    });
-    if (onRemoteStreamCallback && remoteStream) {
-      onRemoteStreamCallback(remoteStream);
+  pc.ontrack = (event) => {
+    const stream = event.streams[0];
+    if (stream) {
+      stream.getTracks().forEach(track => {
+        if (!remoteStream.getTracks().some(t => t.id === track.id)) {
+          remoteStream.addTrack(track);
+        }
+      });
+    } else if (event.track) {
+      remoteStream.addTrack(event.track);
     }
+    peerState.onStreamReceived(remoteStream);
   };
 
-  peerConnection.onicecandidate = (event) => {
+  pc.onicecandidate = (event) => {
     if (event.candidate) {
       const serializedCandidate = serializeIceCandidate(event.candidate);
       signalrService.invoke('sendIceCandidate', targetUserId, serializedCandidate).catch(error => {
@@ -86,24 +114,25 @@ const createPeerConnection = (onStreamReceived: (stream: MediaStream) => void, t
     }
   };
 
-  peerConnection.onconnectionstatechange = () => {
-    if (peerConnection?.connectionState === 'failed') {
-      peerConnection?.restartIce();
+  pc.onconnectionstatechange = () => {
+    if (pc.connectionState === 'failed') {
+      pc.restartIce();
     }
   };
 
   if (localStream) {
     localStream.getTracks().forEach(track => {
-      peerConnection!.addTrack(track, localStream!);
+      pc.addTrack(track, localStream!);
     });
   }
 };
 
 const createOffer = async (targetUserId: string) => {
-  if (!peerConnection || !targetUserId) return;
+  const peer = peers.get(targetUserId);
+  if (!peer || !targetUserId) return;
   try {
-    const offer = await peerConnection.createOffer({ offerToReceiveAudio: true, offerToReceiveVideo: true });
-    await peerConnection.setLocalDescription(offer);
+    const offer = await peer.pc.createOffer({ offerToReceiveAudio: true, offerToReceiveVideo: true });
+    await peer.pc.setLocalDescription(offer);
     const serializedOffer = serializeSdp(offer);
     await signalrService.invoke('sendOffer', targetUserId, serializedOffer);
   } catch (error) {
@@ -111,54 +140,58 @@ const createOffer = async (targetUserId: string) => {
   }
 };
 
+const processIceCandidateQueue = async (peer: PeerState) => {
+  if (!peer.pc.remoteDescription) return;
+  while (peer.iceCandidateQueue.length > 0) {
+    const candidate = peer.iceCandidateQueue.shift()!;
+    try {
+      await peer.pc.addIceCandidate(new RTCIceCandidate(candidate));
+    } catch (error) {
+      console.error("Error adding queued ICE candidate:", error);
+    }
+  }
+};
+
 const handleReceivedOffer = async (callerId: string, serializedOffer: string) => {
-  if (!peerConnection || !callerId || !serializedOffer) return;
+  const peer = peers.get(callerId);
+  if (!peer || !callerId || !serializedOffer) return;
   try {
     const offer = deserializeSdp(serializedOffer);
-    await peerConnection.setRemoteDescription(new RTCSessionDescription(offer));
-    const answer = await peerConnection.createAnswer();
-    await peerConnection.setLocalDescription(answer);
+    await peer.pc.setRemoteDescription(new RTCSessionDescription(offer));
+    const answer = await peer.pc.createAnswer();
+    await peer.pc.setLocalDescription(answer);
     const serializedAnswer = serializeSdp(answer);
     await signalrService.invoke('sendAnswer', callerId, serializedAnswer);
-    await processIceCandidateQueue();
+    await processIceCandidateQueue(peer);
   } catch (error) {
     console.error("Error handling received offer:", error);
   }
 };
 
-const handleReceivedAnswer = async (serializedAnswer: string) => {
-  if (!peerConnection || !serializedAnswer) return;
+const handleReceivedAnswer = async (callerId: string, serializedAnswer: string) => {
+  const peer = peers.get(callerId);
+  if (!peer || !serializedAnswer) return;
   try {
     const answer = deserializeSdp(serializedAnswer);
-    await peerConnection.setRemoteDescription(new RTCSessionDescription(answer));
-    await processIceCandidateQueue();
+    await peer.pc.setRemoteDescription(new RTCSessionDescription(answer));
+    await processIceCandidateQueue(peer);
   } catch (error) {
     console.error("Error handling received answer:", error);
   }
 };
 
-const handleReceivedIceCandidate = async (candidateString: string) => {
-  if (!peerConnection || !peerConnection.remoteDescription) {
-    iceCandidateQueue.push(deserializeIceCandidate(candidateString));
-    return;
-  }
+const handleReceivedIceCandidate = async (callerId: string, candidateString: string) => {
+  const peer = peers.get(callerId);
+  if (!peer) return;
   try {
     const candidate = deserializeIceCandidate(candidateString);
-    await peerConnection.addIceCandidate(new RTCIceCandidate(candidate));
+    if (!peer.pc.remoteDescription) {
+      peer.iceCandidateQueue.push(candidate);
+      return;
+    }
+    await peer.pc.addIceCandidate(new RTCIceCandidate(candidate));
   } catch (error) {
     console.error("Error adding ICE candidate:", error);
-  }
-};
-
-const processIceCandidateQueue = async () => {
-  if (!peerConnection || !peerConnection.remoteDescription) return;
-  while (iceCandidateQueue.length > 0) {
-    const candidate = iceCandidateQueue.shift()!;
-    try {
-      await peerConnection.addIceCandidate(new RTCIceCandidate(candidate));
-    } catch (error) {
-      console.error("Error adding queued ICE candidate:", error);
-    }
   }
 };
 
@@ -174,30 +207,25 @@ const initializeSignaling = (createPeerConnectionForOffer: (callerId: string) =>
     await createPeerConnectionForOffer(callerId);
     await handleReceivedOffer(callerId, serializedOffer);
   });
-  signalrService.on('receiveAnswer', handleReceivedAnswer);
-  signalrService.on('receiveIceCandidate', handleReceivedIceCandidate);
+  signalrService.on('receiveAnswer', (callerId: string, serializedAnswer: string) => {
+    void handleReceivedAnswer(callerId, serializedAnswer);
+  });
+  signalrService.on('receiveIceCandidate', (callerId: string, candidateString: string) => {
+    void handleReceivedIceCandidate(callerId, candidateString);
+  });
 };
 
 const closeConnection = () => {
-  if (peerConnection) {
-    peerConnection.ontrack = null;
-    peerConnection.onicecandidate = null;
-    peerConnection.onconnectionstatechange = null;
-    peerConnection.getTransceivers().forEach(transceiver => transceiver.stop());
-    peerConnection.close();
-    peerConnection = null;
+  for (const peerId of Array.from(peers.keys())) {
+    closePeerConnection(peerId);
   }
   if (localStream) {
     localStream.getTracks().forEach(track => track.stop());
     localStream = null;
   }
-  if (remoteStream) {
-    remoteStream.getTracks().forEach(track => track.stop());
-    remoteStream = null;
-  }
-  onRemoteStreamCallback = null;
-  iceCandidateQueue.length = 0;
 };
+
+const getLocalStream = (): MediaStream | null => localStream;
 
 const toggleAudio = (enabled: boolean) => {
   if (localStream) {
@@ -213,10 +241,12 @@ const toggleVideo = (enabled: boolean) => {
 
 export const webRtcService = {
   startLocalStream,
+  getLocalStream,
   createPeerConnection,
   createOffer,
   initializeSignaling,
   cleanupSignaling,
+  closePeerConnection,
   closeConnection,
   toggleAudio,
   toggleVideo,

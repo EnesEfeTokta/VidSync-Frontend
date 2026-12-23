@@ -40,7 +40,7 @@ const Header: React.FC = () => {
           {isAuthenticated ? (
             <>
               <span className="user-greeting">
-                Welcome, {user ? `${user.firstName} ${user.middleName}` : ""}
+                Welcome, {user ? [user.firstName, user.middleName].filter(Boolean).join(" ") : ""}
               </span>
               <button className="btn" onClick={handleLogout}>
                 Logout

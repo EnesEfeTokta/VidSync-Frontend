@@ -11,7 +11,7 @@ const HomePage: React.FC = () => {
         <p style={{ fontSize: "1.2rem", color: "var(--text-color)" }}>
           We bring together real-time video synchronization and chat experience.
         </p>
-        <Link to="/signup">
+        <Link to="/register">
           <button
             style={{
               marginTop: "2rem",

@@ -1,4 +1,4 @@
-import { Routes, Route } from "react-router-dom";
+import { Routes, Route, Navigate } from "react-router-dom";
 import Header from "./components/Header";
 import Footer from "./components/Footer";
 import ChatWidget from "./components/ChatBot/ChatBotWidget";
@@ -11,10 +11,10 @@ import DashboardPage from './pages/DashboardPage/DashboardPage';
 import FAQ from "./pages/FAQPage/FAQPage";
 import Contact from "./pages/ContactPage/ContactPage";
 import RoomPage from './pages/RoomPage/RoomPage';
+import ProtectedRoute from "./router/ProtectedRoute";
 import { ThemeProvider } from "./context/ThemeContext";
 import "./App.css";
 
- 
 function App() {
   return (
     <ThemeProvider>
@@ -33,10 +33,13 @@ function App() {
             <Route path="/contact" element={<Contact />} />
             <Route path="/login" element={<LoginPage />} />
             <Route path="/register" element={<RegisterPage />} />
-            
-            <Route path="/dashboard" element={<DashboardPage />} />
-            <Route path="/rooms/:roomId" element={<RoomPage />} />
-            
+
+            <Route element={<ProtectedRoute />}>
+              <Route path="/dashboard" element={<DashboardPage />} />
+              <Route path="/rooms/:roomId" element={<RoomPage />} />
+            </Route>
+
+            <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>
         </main>
 

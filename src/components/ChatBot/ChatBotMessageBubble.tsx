@@ -1,5 +1,4 @@
 import React from 'react';
-import type { Message } from '../../types/ChatBotMessage';
 import styles from './ChatBotMessageBubble.module.css';
 import type { MessageBubbleProps } from '../../types/MessageBubbleProps';
 

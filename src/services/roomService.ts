@@ -1,33 +1,61 @@
-import axios  from "axios";
+import axios from "axios";
 import type { CreateRoomPayload } from "../types/CreateRoomPayload";
 import type { Room } from "../types/Room";
 
-const API_URL = `${import.meta.env.VITE_API_URL}/api`;
+const BASE_URL = import.meta.env.VITE_API_URL;
+const API_URL = `${BASE_URL}/api`;
+
+export interface TranscriptSegment {
+  id: string;
+  roomId: string;
+  speakerId: string;
+  text: string;
+  language: string;
+  spokenAt: string;
+  speakerName: string;
+}
+
+const getAuthHeaders = () => {
+  const token = localStorage.getItem("authToken");
+  if (!token) {
+    throw new Error("No auth token found");
+  }
+  return {
+    Authorization: `Bearer ${token}`,
+  };
+};
+
+const getRooms = async (): Promise<Room[]> => {
+  const response = await axios.get<Room[]>(`${API_URL}/rooms`, {
+    headers: getAuthHeaders(),
+  });
+  return response.data;
+};
+
+const getRoom = async (roomId: string): Promise<Room> => {
+  const response = await axios.get<Room>(`${API_URL}/rooms/${roomId}`, {
+    headers: getAuthHeaders(),
+  });
+  return response.data;
+};
 
 const createRoom = async (payload: CreateRoomPayload): Promise<Room> => {
-    const toeken = localStorage.getItem("authToken");
-    
-    if (!toeken) {
-        throw new Error("No auth token found");
-    }
+  const response = await axios.post<Room>(`${API_URL}/rooms`, payload, {
+    headers: getAuthHeaders(),
+  });
+  return response.data;
+};
 
-    const config = {
-        headers: {
-            Authorization: `Bearer ${toeken}`,
-        },
-    };
-
-    try {
-        const response = await axios.post<Room>(`${API_URL}/rooms`, payload, config);
-        return response.data;
-    } catch (error) {
-        console.error("Error creating room:", error);
-        throw error;
-    }
+const getRoomTranscripts = async (roomId: string): Promise<TranscriptSegment[]> => {
+  const response = await axios.get<TranscriptSegment[]>(
+    `${API_URL}/rooms/${roomId}/transcripts`,
+    { headers: getAuthHeaders() }
+  );
+  return response.data;
 };
 
 export const sendMeetingSummary = async (roomId: string, token: string): Promise<void> => {
-  if (!API_URL) {
+  if (!BASE_URL) {
     throw new Error("API base URL is not configured in environment variables (VITE_API_URL).");
   }
 
@@ -40,16 +68,21 @@ export const sendMeetingSummary = async (roomId: string, token: string): Promise
   });
 
   if (!response.ok) {
+    let errorMessage = `Summary could not be sent. Server status: ${response.status} ${response.statusText}`;
     try {
       const errorData = await response.json();
-      throw new Error(errorData.message || `Server error: ${response.status} ${response.statusText}`);
+      if (errorData.message) errorMessage = errorData.message;
     } catch {
-      throw new Error(`Summary could not be sent. Server status: ${response.status} ${response.statusText}`);
+      // ignore JSON parse error
     }
+    throw new Error(errorMessage);
   }
 };
 
 export const roomService = {
-    createRoom,
-    sendMeetingSummary,
+  getRooms,
+  getRoom,
+  createRoom,
+  getRoomTranscripts,
+  sendMeetingSummary,
 };

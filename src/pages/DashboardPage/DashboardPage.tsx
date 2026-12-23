@@ -1,13 +1,16 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { roomService } from '../../services/roomService';
-import { FaPlus, FaVideo } from 'react-icons/fa';
+import type { Room } from '../../types/Room';
+import { FaPlus, FaVideo, FaArrowRight, FaFileAlt } from 'react-icons/fa';
 
 import './DashboardPageStyles.css';
 
 const DashboardPage: React.FC = () => {
   const navigate = useNavigate();
 
+  const [rooms, setRooms] = useState<Room[]>([]);
+  const [isLoadingRooms, setIsLoadingRooms] = useState<boolean>(true);
   const [isModalOpen, setIsModalOpen] = useState<boolean>(false);
   const [roomName, setRoomName] = useState<string>('');
   const [expiresDate, setExpiresDate] = useState<string>('');
@@ -15,18 +18,37 @@ const DashboardPage: React.FC = () => {
   const [isCreating, setIsCreating] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
 
+  useEffect(() => {
+    const fetchRooms = async () => {
+      try {
+        const data = await roomService.getRooms();
+        setRooms(data);
+      } catch (err) {
+        console.error("Failed to fetch rooms:", err);
+      } finally {
+        setIsLoadingRooms(false);
+      }
+    };
+    fetchRooms();
+  }, []);
+
   const handleCreateRoomSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     setIsCreating(true);
     setError(null);
 
     try {
-      const newRoom = await roomService.createRoom({ name: roomName });
-      alert(`Room "${newRoom.name}" created successfully!`);
+      const expiresAt = expiresDate
+        ? new Date(`${expiresDate}T23:59:59Z`).toISOString()
+        : null;
+      const newRoom = await roomService.createRoom({
+        name: roomName,
+        ...(expiresAt ? { expiresAt } : {}),
+      });
       navigate(`/rooms/${newRoom.id}`);
     } catch (err) {
       console.error("Error creating room:", err);
-      setError("Failed to create room. Please try again.");
+      setError("Failed to create room. Please check the room name or expiration date.");
     } finally {
       setIsCreating(false);
     }
@@ -45,7 +67,7 @@ const DashboardPage: React.FC = () => {
         <header className="dashboard-header">
           <div>
             <h1>Dashboard</h1>
-            <p>Welcome! This is your personal space.</p>
+            <p>Welcome! Manage your AI-powered video meeting rooms.</p>
           </div>
           <button className="create-room-btn" onClick={() => setIsModalOpen(true)}>
             <FaPlus /> Create New Room
@@ -54,12 +76,57 @@ const DashboardPage: React.FC = () => {
 
         <main className="dashboard-content">
           <h2>My Rooms</h2>
-          
-          <div className="no-rooms-placeholder">
+
+          {isLoadingRooms ? (
+            <div className="no-rooms-placeholder">
+              <p>Loading rooms...</p>
+            </div>
+          ) : rooms.length === 0 ? (
+            <div className="no-rooms-placeholder">
               <FaVideo size={40} style={{ marginBottom: '1rem' }} />
               <p>You haven't created any rooms yet.</p>
               <p>Click "Create New Room" to get started.</p>
-          </div>
+            </div>
+          ) : (
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: '1rem', marginTop: '1rem' }}>
+              {rooms.map((room) => (
+                <div
+                  key={room.id}
+                  style={{
+                    border: '1px solid var(--border-color, #e2e8f0)',
+                    borderRadius: '10px',
+                    padding: '1.25rem',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    justifyContent: 'space-between',
+                    gap: '0.75rem',
+                    background: 'var(--card-bg, #ffffff)',
+                  }}
+                >
+                  <div>
+                    <h3 style={{ margin: '0 0 0.35rem 0', fontSize: '1.1rem' }}>{room.name}</h3>
+                    {room.createdAt && (
+                      <p style={{ margin: 0, fontSize: '0.85rem', opacity: 0.7 }}>
+                        Created: {new Date(room.createdAt).toLocaleDateString()}
+                      </p>
+                    )}
+                    {room.summary && (
+                      <p style={{ margin: '0.5rem 0 0 0', fontSize: '0.85rem', display: 'flex', alignItems: 'center', gap: '0.35rem', color: '#10b981' }}>
+                        <FaFileAlt /> AI Summary available
+                      </p>
+                    )}
+                  </div>
+                  <button
+                    className="create-room-btn"
+                    style={{ justifyContent: 'center' }}
+                    onClick={() => navigate(`/rooms/${room.id}`)}
+                  >
+                    Join Room <FaArrowRight />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
         </main>
       </div>
 
