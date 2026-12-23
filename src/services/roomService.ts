@@ -1,14 +1,18 @@
 import { apiRequest } from "./api";
 import {
   IS_MOCK_MODE,
+  fluctuateServerStats,
+  getInstalledModelIds,
   getMockMessages,
   getMockRooms,
   getMockServerStats,
   getMockTranscripts,
+  installMockModel,
   saveMockRooms,
   setMockServerLoad,
+  uninstallMockModel,
 } from "./mockData";
-import type { ChatMessage, CreateRoomPayload, Room, ServerStats } from "../types";
+import type { AIModelOption, ChatMessage, CreateRoomPayload, Room, ServerStats } from "../types";
 
 export interface TranscriptSegment {
   id: string;
@@ -111,5 +115,33 @@ export const roomService = {
 
   simulateServerLoad: (load: number): ServerStats => {
     return setMockServerLoad(load);
+  },
+
+  fluctuateServerStats: (current: ServerStats): ServerStats => {
+    return fluctuateServerStats(current);
+  },
+
+  getInstalledModels: async (): Promise<AIModelOption["id"][]> => {
+    if (IS_MOCK_MODE) return getInstalledModelIds();
+    return apiRequest<AIModelOption["id"][]>("/api/system/models");
+  },
+
+  installModel: async (modelId: AIModelOption["id"]): Promise<AIModelOption["id"][]> => {
+    if (IS_MOCK_MODE) {
+      await new Promise((resolve) => setTimeout(resolve, 900));
+      return installMockModel(modelId);
+    }
+    return apiRequest<AIModelOption["id"][]>(`/api/system/models/${modelId}/install`, {
+      method: "POST",
+    });
+  },
+
+  uninstallModel: async (modelId: AIModelOption["id"]): Promise<AIModelOption["id"][]> => {
+    if (IS_MOCK_MODE) {
+      return uninstallMockModel(modelId);
+    }
+    return apiRequest<AIModelOption["id"][]>(`/api/system/models/${modelId}`, {
+      method: "DELETE",
+    });
   },
 };

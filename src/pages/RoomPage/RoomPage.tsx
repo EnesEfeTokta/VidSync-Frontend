@@ -75,6 +75,7 @@ const RoomPage = () => {
   const [copiedInvite, setCopiedInvite] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [serverStats, setServerStats] = useState<ServerStats | null>(null);
+  const [installedModels, setInstalledModels] = useState<AIModelOption['id'][]>(['p3', 'gemma']);
   const [selectedModelId, setSelectedModelId] = useState<AIModelOption['id']>('gemma');
   const [isModelMenuOpen, setIsModelMenuOpen] = useState(false);
 
@@ -87,6 +88,28 @@ const RoomPage = () => {
     setTimeout(() => {
       setToastMessage((prev) => (prev === msg ? null : prev));
     }, 3200);
+  }, []);
+
+  useEffect(() => {
+    const syncModels = () => {
+      roomService.getInstalledModels().then((ids) => {
+        setInstalledModels(ids);
+        setSelectedModelId((prev) => (ids.includes(prev) ? prev : ids[0]));
+      }).catch(() => {});
+    };
+    window.addEventListener('vidsync-models-updated', syncModels);
+    window.addEventListener('storage', syncModels);
+    return () => {
+      window.removeEventListener('vidsync-models-updated', syncModels);
+      window.removeEventListener('storage', syncModels);
+    };
+  }, []);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      setServerStats((prev) => (prev ? roomService.fluctuateServerStats(prev) : prev));
+    }, 3500);
+    return () => clearInterval(timer);
   }, []);
 
   useEffect(() => {
@@ -213,17 +236,21 @@ const RoomPage = () => {
       setIsLoading(true);
       setError(null);
       try {
-        const [roomInfo, history, stats] = await Promise.all([
+        const [roomInfo, history, stats, installed] = await Promise.all([
           roomService.getRoom(roomId).catch(() => null),
           roomService.getRoomMessages(roomId),
           roomService.getServerStats().catch(() => null),
+          roomService.getInstalledModels().catch(() => ['p3', 'gemma'] as AIModelOption['id'][]),
         ]);
         if (isComponentMounted) {
           if (roomInfo?.name) setRoomName(roomInfo.name);
           setMessages(history);
+          setInstalledModels(installed);
           if (stats) {
             setServerStats(stats);
-            setSelectedModelId(getRecommendedModel(stats.overallLoad).model.id);
+            setSelectedModelId(getRecommendedModel(stats.overallLoad, installed).model.id);
+          } else {
+            setSelectedModelId(installed[0]);
           }
         }
 
@@ -418,8 +445,9 @@ const RoomPage = () => {
   }
 
   const latestTranscript = transcripts[transcripts.length - 1];
-  const selectedModel = AI_MODELS.find((m) => m.id === selectedModelId) ?? AI_MODELS[0];
-  const recommendation = serverStats ? getRecommendedModel(serverStats.overallLoad) : null;
+  const availableModels = AI_MODELS.filter((m) => installedModels.includes(m.id));
+  const selectedModel = availableModels.find((m) => m.id === selectedModelId) ?? availableModels[0] ?? AI_MODELS[0];
+  const recommendation = serverStats ? getRecommendedModel(serverStats.overallLoad, installedModels) : null;
 
   return (
     <div className={`room-page-layout ${isSidebarOpen ? 'sidebar-open' : 'sidebar-closed'}`}>
@@ -474,8 +502,8 @@ const RoomPage = () => {
                     )}
                   </div>
                   <div className="model-options-list">
-                    {AI_MODELS.map((model) => {
-                      const isSelected = model.id === selectedModelId;
+                    {availableModels.map((model) => {
+                      const isSelected = model.id === selectedModel.id;
                       const isRecommended = recommendation?.model.id === model.id;
                       return (
                         <button

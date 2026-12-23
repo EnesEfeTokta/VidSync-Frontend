@@ -1,9 +1,9 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { roomService } from '../../services/roomService';
-import { IS_MOCK_MODE, getRecommendedModel } from '../../services/mockData';
+import { AI_MODELS, getRecommendedModel } from '../../services/mockData';
 import { useAuth } from '../../context/useAuth';
-import type { Room, ServerStats } from '../../types';
+import type { AIModelOption, Room, ServerStats } from '../../types';
 import {
   Plus,
   Video,
@@ -22,6 +22,9 @@ import {
   Activity,
   Power,
   Trash2,
+  Download,
+  CheckCircle2,
+  Loader2,
 } from 'lucide-react';
 import './DashboardPageStyles.css';
 
@@ -33,6 +36,9 @@ const DashboardPage = () => {
 
   const [rooms, setRooms] = useState<Room[]>([]);
   const [serverStats, setServerStats] = useState<ServerStats | null>(null);
+  const [prevStats, setPrevStats] = useState<ServerStats | null>(null);
+  const [installedModels, setInstalledModels] = useState<AIModelOption['id'][]>(['p3', 'gemma']);
+  const [installingModelId, setInstallingModelId] = useState<AIModelOption['id'] | null>(null);
   const [isLoadingRooms, setIsLoadingRooms] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
   const [joinInput, setJoinInput] = useState('');
@@ -48,12 +54,14 @@ const DashboardPage = () => {
   useEffect(() => {
     const loadDashboard = async () => {
       try {
-        const [roomsData, statsData] = await Promise.all([
+        const [roomsData, statsData, installedData] = await Promise.all([
           roomService.getRooms(),
           roomService.getServerStats(),
+          roomService.getInstalledModels(),
         ]);
         setRooms(roomsData);
         setServerStats(statsData);
+        setInstalledModels(installedData);
       } catch (err) {
         console.error('Failed to load dashboard data:', err);
       } finally {
@@ -61,6 +69,17 @@ const DashboardPage = () => {
       }
     };
     loadDashboard();
+  }, []);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      setServerStats((prev) => {
+        if (!prev) return prev;
+        setPrevStats(prev);
+        return roomService.fluctuateServerStats(prev);
+      });
+    }, 2000);
+    return () => clearInterval(timer);
   }, []);
 
   const filteredRooms = useMemo(() => {
@@ -82,8 +101,8 @@ const DashboardPage = () => {
   );
 
   const recommendation = useMemo(
-    () => (serverStats ? getRecommendedModel(serverStats.overallLoad) : null),
-    [serverStats]
+    () => (serverStats ? getRecommendedModel(serverStats.overallLoad, installedModels) : null),
+    [serverStats, installedModels]
   );
 
   const handleJoinByCode = (e: React.FormEvent) => {
@@ -125,9 +144,36 @@ const DashboardPage = () => {
     }
   };
 
-  const handleSimulateLoad = (load: number) => {
-    const nextStats = roomService.simulateServerLoad(load);
-    setServerStats(nextStats);
+  const handleInstallModel = async (modelId: AIModelOption['id']) => {
+    if (installingModelId) return;
+    setInstallingModelId(modelId);
+    try {
+      const updated = await roomService.installModel(modelId);
+      setInstalledModels(updated);
+    } catch (err) {
+      console.error('Failed to install model:', err);
+    } finally {
+      setInstallingModelId(null);
+    }
+  };
+
+  const handleUninstallModel = async (modelId: AIModelOption['id']) => {
+    try {
+      const updated = await roomService.uninstallModel(modelId);
+      setInstalledModels(updated);
+    } catch (err) {
+      console.error('Failed to uninstall model:', err);
+    }
+  };
+
+  const renderTrend = (currentVal: number, prevVal?: number) => {
+    if (prevVal === undefined || currentVal === prevVal) return null;
+    const diff = currentVal - prevVal;
+    return (
+      <span className={`metric-trend ${diff > 0 ? 'up' : 'down'}`}>
+        {diff > 0 ? `↑ +${diff}%` : `↓ ${diff}%`}
+      </span>
+    );
   };
 
   const handleCreateRoomSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
@@ -229,32 +275,25 @@ const DashboardPage = () => {
                   <Server size={18} />
                 </span>
                 <div>
-                  <h3>Company Private Cloud Telemetry</h3>
+                  <h3>
+                    Company Private Cloud Telemetry{' '}
+                    <span className="telemetry-live-badge">
+                      <span className="live-pulse-dot" /> Live
+                    </span>
+                  </h3>
                   <p>{serverStats.nodeName} · Self-Hosted AI Appliance</p>
                 </div>
               </div>
-
-              {IS_MOCK_MODE && (
-                <div className="load-simulator">
-                  <span>Simulate Load:</span>
-                  <button type="button" onClick={() => handleSimulateLoad(28)}>
-                    Low (28%)
-                  </button>
-                  <button type="button" onClick={() => handleSimulateLoad(58)}>
-                    Medium (58%)
-                  </button>
-                  <button type="button" onClick={() => handleSimulateLoad(86)}>
-                    High (86%)
-                  </button>
-                </div>
-              )}
             </div>
 
             <div className="telemetry-grid">
               <div className="telemetry-metric">
                 <div className="metric-label">
                   <span><Cpu size={14} /> CPU Usage</span>
-                  <strong>{serverStats.cpuPercent}%</strong>
+                  <div className="metric-value-group">
+                    {renderTrend(serverStats.cpuPercent, prevStats?.cpuPercent)}
+                    <strong>{serverStats.cpuPercent}%</strong>
+                  </div>
                 </div>
                 <div className="metric-bar">
                   <div
@@ -267,7 +306,10 @@ const DashboardPage = () => {
               <div className="telemetry-metric">
                 <div className="metric-label">
                   <span><Activity size={14} /> GPU / AI VRAM</span>
-                  <strong>{serverStats.gpuPercent}%</strong>
+                  <div className="metric-value-group">
+                    {renderTrend(serverStats.gpuPercent, prevStats?.gpuPercent)}
+                    <strong>{serverStats.gpuPercent}%</strong>
+                  </div>
                 </div>
                 <div className="metric-bar">
                   <div
@@ -280,7 +322,10 @@ const DashboardPage = () => {
               <div className="telemetry-metric">
                 <div className="metric-label">
                   <span><HardDrive size={14} /> Memory (RAM)</span>
-                  <strong>{serverStats.ramPercent}%</strong>
+                  <div className="metric-value-group">
+                    {renderTrend(serverStats.ramPercent, prevStats?.ramPercent)}
+                    <strong>{serverStats.ramPercent}%</strong>
+                  </div>
                 </div>
                 <div className="metric-bar">
                   <div
@@ -294,6 +339,72 @@ const DashboardPage = () => {
                 <span className="rec-label">Recommended AI Model</span>
                 <strong>{recommendation?.model.name}</strong>
                 <p>{recommendation?.reason}</p>
+              </div>
+            </div>
+
+            <div className="server-models-section">
+              <div className="server-models-header">
+                <h4>Sunucuya Kurulabilir AI Modelleri</h4>
+                <span>{installedModels.length} / {AI_MODELS.length} model sunucuda kurulu</span>
+              </div>
+              <div className="server-models-grid">
+                {AI_MODELS.map((model) => {
+                  const isInstalled = installedModels.includes(model.id);
+                  const isInstalling = installingModelId === model.id;
+                  const isRecommended = recommendation?.model.id === model.id;
+
+                  return (
+                    <div
+                      key={model.id}
+                      className={`server-model-card ${isInstalled ? 'installed' : ''}`}
+                    >
+                      <div className="server-model-top">
+                        <strong>{model.name}</strong>
+                        {isRecommended && <span className="model-rec-tag">Önerilen</span>}
+                      </div>
+                      <div className="server-model-meta">
+                        <span>{model.tierLabel}</span>
+                        <span>·</span>
+                        <span>{model.vramUsage}</span>
+                      </div>
+                      <div className="server-model-actions">
+                        {isInstalled ? (
+                          <>
+                            <span className="installed-pill">
+                              <CheckCircle2 size={14} /> Kurulu
+                            </span>
+                            {installedModels.length > 1 && (
+                              <button
+                                type="button"
+                                className="uninstall-model-btn"
+                                onClick={() => handleUninstallModel(model.id)}
+                              >
+                                Kaldır
+                              </button>
+                            )}
+                          </>
+                        ) : (
+                          <button
+                            type="button"
+                            className="install-model-btn"
+                            disabled={Boolean(installingModelId)}
+                            onClick={() => handleInstallModel(model.id)}
+                          >
+                            {isInstalling ? (
+                              <>
+                                <Loader2 size={14} className="spin-icon" /> Kuruluyor...
+                              </>
+                            ) : (
+                              <>
+                                <Download size={14} /> Sunucuya Kur
+                              </>
+                            )}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
             </div>
           </section>

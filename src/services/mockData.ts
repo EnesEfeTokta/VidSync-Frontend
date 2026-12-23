@@ -121,7 +121,7 @@ export function getMockTranscripts(roomId: string): TranscriptSegment[] {
 export const AI_MODELS: AIModelOption[] = [
   {
     id: 'p3',
-    name: 'P3 (Phi-3 Mini)',
+    name: 'P3 (Phi-3 Mini 3.8B)',
     tier: 'low',
     tierLabel: 'Düşük Performans / Eco',
     vramUsage: '2.4 GB VRAM',
@@ -130,48 +130,75 @@ export const AI_MODELS: AIModelOption[] = [
   },
   {
     id: 'gemma',
-    name: 'Gemma 2 (9B)',
+    name: 'Gemma 2 (2B)',
     tier: 'medium',
     tierLabel: 'Orta Performans',
-    vramUsage: '6.2 GB VRAM',
-    speedLabel: 'Dengeli',
-    description: 'Günlük toplantılar için dengeli hız ve doğruluk sunar.',
+    vramUsage: '1.8 GB VRAM',
+    speedLabel: 'Hızlı & Dengeli',
+    description: 'Günlük toplantılar için hafif, hızlı ve dengeli doğruluk sunar.',
+  },
+  {
+    id: 'qwen',
+    name: 'Qwen 2.5 (7B)',
+    tier: 'medium',
+    tierLabel: 'Orta-Yüksek Performans',
+    vramUsage: '5.2 GB VRAM',
+    speedLabel: 'Dengeli+',
+    description: 'Çok dilli toplantı notları ve teknik terimlerde güçlü 7B model.',
   },
   {
     id: 'glm',
     name: 'GLM-4 (9B)',
-    tier: 'medium',
-    tierLabel: 'Orta-Yüksek Performans',
-    vramUsage: '7.1 GB VRAM',
-    speedLabel: 'Dengeli+',
-    description: 'Çok dilli toplantı notları ve teknik terimlerde güçlü orta seviye model.',
-  },
-  {
-    id: 'qwen',
-    name: 'Qwen 2.5 (32B)',
     tier: 'high',
     tierLabel: 'Yüksek Performans',
-    vramUsage: '19.5 GB VRAM',
+    vramUsage: '6.4 GB VRAM',
     speedLabel: 'Derin Analiz',
     description: 'Sunucu yükü düşükken en yüksek doğrulukta AI özet ve transkripsiyon sağlar.',
   },
 ];
 
 const SERVER_LOAD_KEY = 'vidsync_mock_server_load';
+const INSTALLED_MODELS_KEY = 'vidsync_installed_models';
+const DEFAULT_INSTALLED_MODELS: AIModelOption['id'][] = ['p3', 'gemma'];
 
-export function getMockServerStats(): ServerStats {
-  let baseLoad = 54;
+export function getInstalledModelIds(): AIModelOption['id'][] {
   try {
-    const saved = localStorage.getItem(SERVER_LOAD_KEY);
-    if (saved) baseLoad = Number(saved);
+    const saved = localStorage.getItem(INSTALLED_MODELS_KEY);
+    if (saved) {
+      const parsed = JSON.parse(saved) as AIModelOption['id'][];
+      if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+    }
   } catch {
     // ignore
   }
-  const overallLoad = Math.max(15, Math.min(95, baseLoad));
-  const cpuPercent = Math.max(12, Math.min(96, Math.round(overallLoad * 0.92)));
-  const gpuPercent = Math.max(10, Math.min(98, Math.round(overallLoad * 1.05)));
-  const ramPercent = Math.max(24, Math.min(94, Math.round(overallLoad * 0.85 + 10)));
-  const activeStreams = Math.max(1, Math.round((overallLoad / 100) * 16));
+  localStorage.setItem(INSTALLED_MODELS_KEY, JSON.stringify(DEFAULT_INSTALLED_MODELS));
+  return DEFAULT_INSTALLED_MODELS;
+}
+
+export function installMockModel(modelId: AIModelOption['id']): AIModelOption['id'][] {
+  const current = getInstalledModelIds();
+  if (current.includes(modelId)) return current;
+  const updated = [...current, modelId];
+  localStorage.setItem(INSTALLED_MODELS_KEY, JSON.stringify(updated));
+  window.dispatchEvent(new CustomEvent('vidsync-models-updated', { detail: updated }));
+  return updated;
+}
+
+export function uninstallMockModel(modelId: AIModelOption['id']): AIModelOption['id'][] {
+  const current = getInstalledModelIds();
+  if (current.length <= 1) return current;
+  const updated = current.filter((id) => id !== modelId);
+  localStorage.setItem(INSTALLED_MODELS_KEY, JSON.stringify(updated));
+  window.dispatchEvent(new CustomEvent('vidsync-models-updated', { detail: updated }));
+  return updated;
+}
+
+export function getMockServerStats(): ServerStats {
+  const overallLoad = 28;
+  const cpuPercent = 26;
+  const gpuPercent = 30;
+  const ramPercent = 34;
+  const activeStreams = 4;
 
   return {
     cpuPercent,
@@ -190,26 +217,64 @@ export function setMockServerLoad(load: number): ServerStats {
   return getMockServerStats();
 }
 
-export function getRecommendedModel(overallLoad: number): {
+const stepMetric = (current: number, maxStep: number, min = 15, max = 42): number => {
+  const step = Math.floor(Math.random() * maxStep) + 1;
+  const dir = Math.random() < 0.5 ? -1 : 1;
+  const next = current + dir * step;
+  if (next < min) return current + step;
+  if (next > max) return current - step;
+  return next;
+};
+
+export function fluctuateServerStats(current: ServerStats): ServerStats {
+  const cpuPercent = stepMetric(current.cpuPercent, 4, 15, 42);
+  const gpuPercent = stepMetric(current.gpuPercent, 5, 16, 44);
+  const ramPercent = stepMetric(current.ramPercent, 2, 22, 45);
+  const overallLoad = Math.round((cpuPercent + gpuPercent + ramPercent) / 3);
+
+  return {
+    ...current,
+    cpuPercent,
+    gpuPercent,
+    ramPercent,
+    overallLoad,
+    activeStreams: Math.max(1, Math.round((overallLoad / 100) * current.maxStreams)),
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+export function getRecommendedModel(
+  overallLoad: number,
+  installedIds?: AIModelOption['id'][]
+): {
   model: AIModelOption;
   reason: string;
 } {
+  const pool = installedIds?.length
+    ? AI_MODELS.filter((m) => installedIds.includes(m.id))
+    : AI_MODELS;
+  const pick = (preferredId: AIModelOption['id'], fallback: AIModelOption) =>
+    pool.find((m) => m.id === preferredId) ?? fallback;
+
   if (overallLoad >= 75) {
+    const model = pick('p3', pool[0]);
     return {
-      model: AI_MODELS.find((m) => m.id === 'p3')!,
-      reason: `Sunucu yoğunluğu yüksek (%${overallLoad}). Kaynakları korumak için düşük maliyetli P3 öneriliyor.`,
+      model,
+      reason: `Sunucu yoğunluğu yüksek (%${overallLoad}). Kaynakları korumak için ${model.name} öneriliyor.`,
     };
   }
   if (overallLoad >= 45) {
-    const model = overallLoad >= 60 ? AI_MODELS.find((m) => m.id === 'gemma')! : AI_MODELS.find((m) => m.id === 'glm')!;
+    const preferred = overallLoad >= 60 ? 'gemma' : 'qwen';
+    const model = pick(preferred, pool[0]);
     return {
       model,
       reason: `Sunucu yoğunluğu orta seviyede (%${overallLoad}). Dengeli performans için ${model.name} öneriliyor.`,
     };
   }
+  const highModel = pick('glm', pool[pool.length - 1]);
   return {
-    model: AI_MODELS.find((m) => m.id === 'qwen')!,
-    reason: `Sunucu yoğunluğu düşük (%${overallLoad}). En yüksek kalite için Qwen 2.5 (32B) öneriliyor.`,
+    model: highModel,
+    reason: `Sunucu yoğunluğu düşük (%${overallLoad}). En yüksek kalite için ${highModel.name} öneriliyor.`,
   };
 }
 
