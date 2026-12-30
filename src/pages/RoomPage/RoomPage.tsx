@@ -255,9 +255,6 @@ const RoomPage = () => {
         if (!hasVideo) {
           const reason = webRtcService.getLastMediaError();
           if (reason) showToast(reason);
-        } else {
-          webRtcService.toggleVideo(isVideoEnabled);
-          webRtcService.toggleAudio(isAudioEnabled);
         }
         setIsCallActive(true);
         setActivePeerName(targetName || 'Participant');
@@ -282,7 +279,7 @@ const RoomPage = () => {
         handleHangUp(false);
       }
     },
-    [handleHangUp, isAudioEnabled, isVideoEnabled, showToast]
+    [handleHangUp, showToast]
   );
 
   useEffect(() => {
@@ -418,13 +415,23 @@ const RoomPage = () => {
       signalrService.off('receiveMessage');
       webRtcService.cleanupSignaling();
       if (signalrService.isConnected()) {
-        signalrService.invoke('leaveRoom', roomId).catch((err) => console.error('Error leaving room:', err));
+        signalrService
+          .invoke('leaveRoom', roomId)
+          .catch(() => {})
+          .finally(() => {
+            signalrService.disconnect().catch(() => {});
+          });
+      } else {
+        signalrService.disconnect().catch(() => {});
       }
-      signalrService.disconnect();
 
       transcriptionService.offReceiveTranscript();
-      transcriptionService.leaveSession(roomId).catch(() => {});
-      transcriptionService.disconnect().catch(() => {});
+      transcriptionService
+        .leaveSession(roomId)
+        .catch(() => {})
+        .finally(() => {
+          transcriptionService.disconnect().catch(() => {});
+        });
     };
   }, [roomId, user, token, handleHangUp, setupWebRTCConnection, showToast, stopScreenShare]);
 
