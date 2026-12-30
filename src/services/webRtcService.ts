@@ -158,6 +158,11 @@ const createPeerConnection = (onStreamReceived: (stream: MediaStream) => void, t
     localStream.getTracks().forEach(track => {
       pc.addTrack(track, localStream!);
     });
+    if (localStream.getVideoTracks().length === 0) {
+      pc.addTransceiver('video', { direction: 'sendrecv' });
+    }
+  } else {
+    pc.addTransceiver('video', { direction: 'sendrecv' });
   }
 };
 
@@ -259,6 +264,17 @@ const closeConnection = () => {
   }
 };
 
+const replaceVideoTrack = async (newTrack: MediaStreamTrack | null): Promise<void> => {
+  for (const peer of peers.values()) {
+    const sender =
+      peer.pc.getSenders().find((s) => s.track?.kind === 'video') ??
+      peer.pc.getTransceivers().find((t) => t.receiver.track?.kind === 'video')?.sender;
+    if (sender) {
+      await sender.replaceTrack(newTrack);
+    }
+  }
+};
+
 const getLocalStream = (): MediaStream | null => localStream;
 
 const toggleAudio = (enabled: boolean) => {
@@ -285,4 +301,5 @@ export const webRtcService = {
   closeConnection,
   toggleAudio,
   toggleVideo,
+  replaceVideoTrack,
 };

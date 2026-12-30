@@ -88,6 +88,7 @@ const RoomPage = () => {
   const [isScreenSharing, setIsScreenSharing] = useState(false);
   const [viewMode, setViewMode] = useState<'speaker' | 'grid'>('speaker');
   const [isHandRaised, setIsHandRaised] = useState(false);
+  const [raisedHands, setRaisedHands] = useState<Record<string, boolean>>({});
   const [isReactionMenuOpen, setIsReactionMenuOpen] = useState(false);
   const [reactions, setReactions] = useState<FloatingReaction[]>([]);
 
@@ -212,6 +213,8 @@ const RoomPage = () => {
     if (screenVideoRef.current) {
       screenVideoRef.current.srcObject = null;
     }
+    const cameraTrack = webRtcService.getLocalStream()?.getVideoTracks()[0] ?? null;
+    void webRtcService.replaceVideoTrack(cameraTrack).catch(() => {});
     setIsScreenSharing(false);
   }, []);
 
@@ -329,6 +332,22 @@ const RoomPage = () => {
         setUnreadCount((prev) => prev + 1);
       }
     };
+    const onHandStateChanged = (participantId: string, isRaised: boolean) => {
+      if (!isComponentMounted) return;
+      setRaisedHands((prev) => ({ ...prev, [participantId]: isRaised }));
+      if (participantId !== userId && isRaised) {
+        showToastRef.current('Bir katılımcı el kaldırdı ✋');
+      }
+    };
+    const onReceiveReaction = (_senderId: string, emoji: string) => {
+      if (!isComponentMounted) return;
+      const id = Date.now() + Math.random();
+      const left = 25 + Math.random() * 50;
+      setReactions((prev) => [...prev, { id, emoji, left }]);
+      window.setTimeout(() => {
+        setReactions((prev) => prev.filter((r) => r.id !== id));
+      }, 2200);
+    };
     const onReceiveTranscript = (text: string, isFinal: boolean, speakerInfo: SpeakerInfo) => {
       if (!isComponentMounted || !isFinal || !text.trim()) return;
       setTranscripts((prev) => [
@@ -387,6 +406,8 @@ const RoomPage = () => {
         signalrService.on('userJoined', onUserJoined);
         signalrService.on('userLeft', onUserLeft);
         signalrService.on('receiveMessage', onReceiveMessage);
+        signalrService.on('handStateChanged', onHandStateChanged);
+        signalrService.on('receiveReaction', onReceiveReaction);
 
         webRtcService.initializeSignaling(async (callerId: string) => {
           if (isComponentMounted && !peerUserIdRef.current) {
@@ -425,6 +446,8 @@ const RoomPage = () => {
       signalrService.off('userJoined');
       signalrService.off('userLeft');
       signalrService.off('receiveMessage');
+      signalrService.off('handStateChanged');
+      signalrService.off('receiveReaction');
       webRtcService.cleanupSignaling();
       if (signalrService.isConnected()) {
         signalrService
@@ -509,6 +532,7 @@ const RoomPage = () => {
       setViewMode('speaker');
       const [track] = stream.getVideoTracks();
       if (track) {
+        await webRtcService.replaceVideoTrack(track);
         track.onended = () => {
           stopScreenShare();
         };
@@ -542,16 +566,25 @@ const RoomPage = () => {
   const handleToggleHand = useCallback(() => {
     setIsHandRaised((prev) => {
       const next = !prev;
+      if (user?.id) {
+        setRaisedHands((hands) => ({ ...hands, [user.id]: next }));
+      }
+      if (signalrService.isConnected()) {
+        signalrService.invoke('toggleHand', next).catch(() => {});
+      }
       showToast(next ? 'Eliniz kaldırıldı.' : 'Eliniz indirildi.');
       return next;
     });
-  }, [showToast]);
+  }, [showToast, user?.id]);
 
   const triggerReaction = (emoji: string) => {
     const id = Date.now() + Math.random();
     const left = 25 + Math.random() * 50;
     setReactions((prev) => [...prev, { id, emoji, left }]);
     setIsReactionMenuOpen(false);
+    if (signalrService.isConnected()) {
+      signalrService.invoke('sendReaction', emoji).catch(() => {});
+    }
     setTimeout(() => {
       setReactions((prev) => prev.filter((r) => r.id !== id));
     }, 2200);
@@ -799,7 +832,7 @@ const RoomPage = () => {
                     <div className="gallery-tile-label">
                       <span>{p.firstName}{isMe ? ' (Siz)' : ''}</span>
                       {isMe && !isAudioEnabled && <MicOff size={13} className="muted-icon" />}
-                      {isMe && isHandRaised && <span className="hand-badge">✋</span>}
+                      {(isMe ? isHandRaised : raisedHands[p.id]) && <span className="hand-badge">✋</span>}
                     </div>
                   </div>
                 );
@@ -821,6 +854,9 @@ const RoomPage = () => {
                   <h2>{activePeerName}</h2>
                   <p>Bağlandı · HD Ses &amp; SignalR</p>
                   {isHandRaised && <span className="stage-hand-pill">✋ Eliniz havada</span>}
+                  {peerUserIdRef.current && raisedHands[peerUserIdRef.current] && (
+                    <span className="stage-hand-pill">✋ {activePeerName} el kaldırdı</span>
+                  )}
                 </div>
               )}
 
