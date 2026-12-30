@@ -1,7 +1,6 @@
 import fs from 'node:fs'
-import { defineConfig } from 'vite'
+import { defineConfig, type PluginOption } from 'vite'
 import react from '@vitejs/plugin-react-swc'
-import mkcert from 'vite-plugin-mkcert'
 
 const certPairs = [
   { cert: './certs/cert.pem', key: './certs/key.pem' },
@@ -19,33 +18,41 @@ const securityHeaders = {
   'Referrer-Policy': 'strict-origin-when-cross-origin',
 }
 
-export default defineConfig({
-  plugins: [react(), ...(customCert ? [] : [mkcert()])],
-  server: {
-    host: true,
-    port: 3000,
-    cors: true,
-    headers: securityHeaders,
-    ...(customCert
-      ? {
-          https: {
-            cert: fs.readFileSync(customCert.cert),
-            key: fs.readFileSync(customCert.key),
-          },
-        }
-      : {}),
-  },
-  preview: {
-    host: true,
-    port: 3000,
-    headers: securityHeaders,
-    ...(customCert
-      ? {
-          https: {
-            cert: fs.readFileSync(customCert.cert),
-            key: fs.readFileSync(customCert.key),
-          },
-        }
-      : {}),
-  },
+export default defineConfig(async ({ command }) => {
+  const plugins: PluginOption[] = [react()]
+  if (command === 'serve' && !customCert) {
+    const { default: mkcert } = await import('vite-plugin-mkcert')
+    plugins.push(mkcert())
+  }
+
+  return {
+    plugins,
+    server: {
+      host: true,
+      port: 3000,
+      cors: true,
+      headers: securityHeaders,
+      ...(customCert
+        ? {
+            https: {
+              cert: fs.readFileSync(customCert.cert),
+              key: fs.readFileSync(customCert.key),
+            },
+          }
+        : {}),
+    },
+    preview: {
+      host: true,
+      port: 3000,
+      headers: securityHeaders,
+      ...(customCert
+        ? {
+            https: {
+              cert: fs.readFileSync(customCert.cert),
+              key: fs.readFileSync(customCert.key),
+            },
+          }
+        : {}),
+    },
+  }
 })
