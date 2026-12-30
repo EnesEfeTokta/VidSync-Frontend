@@ -1,0 +1,19 @@
+services:
+  frontend:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        VITE_API_URL: ${VITE_API_URL:-https://vidsync-api.enesefetokta.com}
+        VITE_USE_MOCK: ${VITE_USE_MOCK:-false}
+    image: vidsync-frontend-image
+    container_name: vidsync_frontend
+    ports:
+      - "3000:80"
+    networks:
+      - tunnel-net
+    restart: unless-stopped
+
+networks:
+  tunnel-net:
+    external: true
