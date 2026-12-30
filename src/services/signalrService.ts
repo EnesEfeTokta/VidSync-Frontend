@@ -7,6 +7,8 @@ type EventCallback = (...args: never[]) => void;
 class SignalRService {
   private connection: signalR.HubConnection;
   private token: string | null = null;
+  private connectPromise: Promise<void> | null = null;
+  private disconnectPromise: Promise<void> | null = null;
   private mockConnected = false;
   private mockRoomId = "";
   private mockListeners = new Map<string, EventCallback[]>();
@@ -28,11 +30,24 @@ class SignalRService {
       this.mockConnected = true;
       return;
     }
+    this.token = authToken;
+    if (this.disconnectPromise) {
+      await this.disconnectPromise.catch(() => {});
+    }
     if (this.connection.state === HubConnectionState.Connected) {
       return;
     }
-    this.token = authToken;
-    await this.connection.start();
+    if (this.connectPromise) {
+      await this.connectPromise;
+      return;
+    }
+    if (this.connection.state !== HubConnectionState.Disconnected) {
+      await this.connection.stop().catch(() => {});
+    }
+    this.connectPromise = this.connection.start().finally(() => {
+      this.connectPromise = null;
+    });
+    await this.connectPromise;
   }
 
   public async disconnect() {
@@ -41,10 +56,20 @@ class SignalRService {
       this.mockListeners.clear();
       return;
     }
-    if (this.connection.state !== HubConnectionState.Connected) {
+    if (this.connectPromise) {
+      await this.connectPromise.catch(() => {});
+    }
+    if (this.connection.state === HubConnectionState.Disconnected) {
       return;
     }
-    await this.connection.stop();
+    if (this.disconnectPromise) {
+      await this.disconnectPromise;
+      return;
+    }
+    this.disconnectPromise = this.connection.stop().finally(() => {
+      this.disconnectPromise = null;
+    });
+    await this.disconnectPromise;
   }
 
   public on(eventName: string, callback: (...args: never[]) => void) {

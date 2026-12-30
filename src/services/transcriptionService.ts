@@ -19,6 +19,8 @@ const MOCK_LIVE_LINES = [
 class TranscriptionService {
   private connection: signalR.HubConnection;
   private token: string | null = null;
+  private connectPromise: Promise<void> | null = null;
+  private disconnectPromise: Promise<void> | null = null;
   private recordingTimer: number | null = null;
   private activeRecorder: MediaRecorder | null = null;
   private isRecording = false;
@@ -40,19 +42,45 @@ class TranscriptionService {
       this.token = authToken;
       return;
     }
+    this.token = authToken;
+    if (this.disconnectPromise) {
+      await this.disconnectPromise.catch(() => {});
+    }
     if (this.connection.state === HubConnectionState.Connected) {
       return;
     }
-    this.token = authToken;
-    await this.connection.start();
+    if (this.connectPromise) {
+      await this.connectPromise;
+      return;
+    }
+    if (this.connection.state !== HubConnectionState.Disconnected) {
+      await this.connection.stop().catch(() => {});
+    }
+    this.connectPromise = this.connection.start().finally(() => {
+      this.connectPromise = null;
+    });
+    await this.connectPromise;
   }
 
   public async disconnect(): Promise<void> {
     this.stopRecording();
-    if (IS_MOCK_MODE || this.connection.state !== HubConnectionState.Connected) {
+    if (IS_MOCK_MODE) {
       return;
     }
-    await this.connection.stop();
+    if (this.connectPromise) {
+      await this.connectPromise.catch(() => {});
+    }
+    if (this.connection.state === HubConnectionState.Disconnected) {
+      return;
+    }
+    if (this.disconnectPromise) {
+      await this.disconnectPromise;
+      return;
+    }
+    this.disconnectPromise = this.connection.stop().finally(() => {
+      this.disconnectPromise = null;
+    });
+    await this.disconnectPromise;
   }
 
   public async joinSession(sessionId: string): Promise<void> {
