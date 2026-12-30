@@ -277,6 +277,15 @@ const replaceVideoTrack = async (newTrack: MediaStreamTrack | null): Promise<voi
 
 const getLocalStream = (): MediaStream | null => localStream;
 
+const getPrimaryRemoteStream = (): MediaStream | null => {
+  for (const peer of peers.values()) {
+    if (peer.remoteStream && peer.remoteStream.getTracks().length > 0) {
+      return peer.remoteStream;
+    }
+  }
+  return null;
+};
+
 const toggleAudio = (enabled: boolean) => {
   if (localStream) {
     localStream.getAudioTracks().forEach(track => { track.enabled = enabled; });
@@ -292,6 +301,7 @@ const toggleVideo = (enabled: boolean) => {
 export const webRtcService = {
   startLocalStream,
   getLocalStream,
+  getPrimaryRemoteStream,
   getLastMediaError,
   createPeerConnection,
   createOffer,

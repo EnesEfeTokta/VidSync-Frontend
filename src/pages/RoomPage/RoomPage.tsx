@@ -194,16 +194,27 @@ const RoomPage = () => {
   }, [isCallActive]);
 
   useEffect(() => {
-    if (!isCallActive) return;
-    const stream = webRtcService.getLocalStream();
-    if (localVideoRef.current && stream && stream.getVideoTracks().length > 0) {
-      localVideoRef.current.srcObject = stream;
+    if (!isCallActive || isScreenSharing) return;
+    const localStream = webRtcService.getLocalStream();
+    if (localVideoRef.current && localStream && localStream.getVideoTracks().length > 0) {
+      if (localVideoRef.current.srcObject !== localStream) {
+        localVideoRef.current.srcObject = localStream;
+      }
       localVideoRef.current.play().catch(() => {});
       setHasLocalVideo(true);
     } else {
       setHasLocalVideo(false);
     }
-  }, [isCallActive, viewMode]);
+
+    const remoteStream = webRtcService.getPrimaryRemoteStream();
+    if (remoteVideoRef.current && remoteStream && remoteStream.getTracks().length > 0) {
+      if (remoteVideoRef.current.srcObject !== remoteStream) {
+        remoteVideoRef.current.srcObject = remoteStream;
+      }
+      remoteVideoRef.current.play().catch(() => {});
+      setHasRemoteVideo(remoteStream.getVideoTracks().length > 0);
+    }
+  }, [isCallActive, viewMode, isScreenSharing]);
 
   const stopScreenShare = useCallback(() => {
     if (screenStreamRef.current) {
