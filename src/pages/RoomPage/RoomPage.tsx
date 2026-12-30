@@ -571,13 +571,31 @@ const RoomPage = () => {
     }
   };
 
+  useEffect(() => {
+    if (!isCallActive || !roomId) return;
+    const stream = webRtcService.getLocalStream() ?? new MediaStream();
+    transcriptionService.startRecording(roomId, stream, captionLanguage, (interimText) => {
+      if (!interimText) return;
+      setActiveCaption({
+        speakerName: userFirstName || 'Siz',
+        text: interimText,
+        isInterim: true,
+      });
+      if (captionTimerRef.current !== null) {
+        window.clearTimeout(captionTimerRef.current);
+      }
+      captionTimerRef.current = window.setTimeout(() => {
+        setActiveCaption(null);
+      }, 5000);
+    });
+  }, [isCallActive, roomId, captionLanguage, userFirstName]);
+
   const handleToggleTranscription = useCallback(() => {
     if (!roomId) return;
     if (isTranscriptionActive) {
-      transcriptionService.stopRecording();
       setIsTranscriptionActive(false);
       setActiveCaption(null);
-      showToast('Canlı altyazı kapatıldı.');
+      showToast('Canlı altyazı gizlendi (arka planda özet için kayıt devam ediyor).');
     } else {
       const localStream = webRtcService.getLocalStream() ?? new MediaStream();
       transcriptionService.startRecording(roomId, localStream, captionLanguage, (interimText) => {

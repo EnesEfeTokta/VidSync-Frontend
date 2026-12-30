@@ -41,3 +41,15 @@
 .signin-link a:hover {
     text-decoration: underline;
 }
+
+
+@media (max-width: 600px) {
+  .register-page-container {
+    padding: 1rem;
+    min-height: 100dvh;
+  }
+
+  .register-card {
+    padding: 1.5rem 1.25rem;
+  }
+}

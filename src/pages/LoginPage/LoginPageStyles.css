@@ -179,3 +179,20 @@
 .submit-button:active {
     transform: translateY(1px);
 }
+
+
+@media (max-width: 600px) {
+  .login-page-container {
+    padding: 1rem;
+    min-height: 100dvh;
+  }
+
+  .login-card {
+    padding: 1.5rem 1.25rem;
+  }
+
+  .login-form .form-options {
+    flex-wrap: wrap;
+    gap: 0.5rem;
+  }
+}
