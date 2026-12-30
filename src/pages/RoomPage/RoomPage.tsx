@@ -30,6 +30,14 @@ import {
   Cpu,
   ChevronDown,
   Sparkles,
+  MonitorUp,
+  MonitorOff,
+  Hand,
+  Smile,
+  LayoutGrid,
+  Maximize2,
+  Copy,
+  RotateCcw,
 } from 'lucide-react';
 
 import './RoomPageStyles.css';
@@ -40,6 +48,21 @@ interface LiveTranscriptItem {
   text: string;
   spokenAt: string;
 }
+
+interface FloatingReaction {
+  id: number;
+  emoji: string;
+  left: number;
+}
+
+interface PostMeetingSummary {
+  durationSeconds: number;
+  modelName: string;
+  participantCount: number;
+  transcriptCount: number;
+}
+
+const REACTION_EMOJIS = ['👍', '👏', '❤️', '🎉', '🔥'];
 
 const formatDuration = (totalSeconds: number): string => {
   const mins = Math.floor(totalSeconds / 60);
@@ -62,8 +85,16 @@ const RoomPage = () => {
   const [isAudioEnabled, setIsAudioEnabled] = useState(true);
   const [isVideoEnabled, setIsVideoEnabled] = useState(true);
   const [hasLocalVideo, setHasLocalVideo] = useState(false);
+  const [isScreenSharing, setIsScreenSharing] = useState(false);
+  const [viewMode, setViewMode] = useState<'speaker' | 'grid'>('speaker');
+  const [isHandRaised, setIsHandRaised] = useState(false);
+  const [isReactionMenuOpen, setIsReactionMenuOpen] = useState(false);
+  const [reactions, setReactions] = useState<FloatingReaction[]>([]);
+
   const [isTranscriptionActive, setIsTranscriptionActive] = useState(false);
+  const [captionLanguage, setCaptionLanguage] = useState<'tr-TR' | 'en-US'>('tr-TR');
   const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [unreadCount, setUnreadCount] = useState(0);
   const [transcripts, setTranscripts] = useState<LiveTranscriptItem[]>([]);
   const [newMessage, setNewMessage] = useState('');
 
@@ -74,14 +105,33 @@ const RoomPage = () => {
   const [isSummarizing, setIsSummarizing] = useState(false);
   const [copiedInvite, setCopiedInvite] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [postMeetingSummary, setPostMeetingSummary] = useState<PostMeetingSummary | null>(null);
+
   const [serverStats, setServerStats] = useState<ServerStats | null>(null);
   const [installedModels, setInstalledModels] = useState<AIModelOption['id'][]>(['p3', 'gemma']);
   const [selectedModelId, setSelectedModelId] = useState<AIModelOption['id']>('gemma');
   const [isModelMenuOpen, setIsModelMenuOpen] = useState(false);
 
+  const [audioDevices, setAudioDevices] = useState<MediaDeviceInfo[]>([]);
+  const [videoDevices, setVideoDevices] = useState<MediaDeviceInfo[]>([]);
+  const [selectedAudioId, setSelectedAudioId] = useState('');
+  const [selectedVideoId, setSelectedVideoId] = useState('');
+
   const peerUserIdRef = useRef<string | null>(null);
   const localVideoRef = useRef<HTMLVideoElement>(null);
   const remoteVideoRef = useRef<HTMLVideoElement>(null);
+  const screenVideoRef = useRef<HTMLVideoElement>(null);
+  const screenStreamRef = useRef<MediaStream | null>(null);
+  const activeTabRef = useRef(activeTab);
+  const isSidebarOpenRef = useRef(isSidebarOpen);
+
+  useEffect(() => {
+    activeTabRef.current = activeTab;
+    isSidebarOpenRef.current = isSidebarOpen;
+    if (isSidebarOpen && activeTab === 'chat') {
+      setUnreadCount(0);
+    }
+  }, [activeTab, isSidebarOpen]);
 
   const showToast = useCallback((msg: string) => {
     setToastMessage(msg);
@@ -92,10 +142,13 @@ const RoomPage = () => {
 
   useEffect(() => {
     const syncModels = () => {
-      roomService.getInstalledModels().then((ids) => {
-        setInstalledModels(ids);
-        setSelectedModelId((prev) => (ids.includes(prev) ? prev : ids[0]));
-      }).catch(() => {});
+      roomService
+        .getInstalledModels()
+        .then((ids) => {
+          setInstalledModels(ids);
+          setSelectedModelId((prev) => (ids.includes(prev) ? prev : ids[0]));
+        })
+        .catch(() => {});
     };
     window.addEventListener('vidsync-models-updated', syncModels);
     window.addEventListener('storage', syncModels);
@@ -103,6 +156,22 @@ const RoomPage = () => {
       window.removeEventListener('vidsync-models-updated', syncModels);
       window.removeEventListener('storage', syncModels);
     };
+  }, []);
+
+  useEffect(() => {
+    if (navigator.mediaDevices?.enumerateDevices) {
+      navigator.mediaDevices
+        .enumerateDevices()
+        .then((devices) => {
+          const mics = devices.filter((d) => d.kind === 'audioinput');
+          const cams = devices.filter((d) => d.kind === 'videoinput');
+          setAudioDevices(mics);
+          setVideoDevices(cams);
+          if (mics[0]?.deviceId) setSelectedAudioId(mics[0].deviceId);
+          if (cams[0]?.deviceId) setSelectedVideoId(cams[0].deviceId);
+        })
+        .catch(() => {});
+    }
   }, []);
 
   useEffect(() => {
@@ -133,38 +202,66 @@ const RoomPage = () => {
     } else {
       setHasLocalVideo(false);
     }
-  }, [isCallActive]);
+  }, [isCallActive, viewMode]);
 
-  const handleHangUp = useCallback(() => {
-    transcriptionService.stopRecording();
-    setIsTranscriptionActive(false);
-    webRtcService.closeConnection();
-    if (remoteVideoRef.current) remoteVideoRef.current.srcObject = null;
-    if (localVideoRef.current) localVideoRef.current.srcObject = null;
-    setIsCallActive(false);
-    setHasRemoteVideo(false);
-    setHasLocalVideo(false);
-    peerUserIdRef.current = null;
-    setIsAudioEnabled(true);
-    setIsVideoEnabled(true);
+  const stopScreenShare = useCallback(() => {
+    if (screenStreamRef.current) {
+      screenStreamRef.current.getTracks().forEach((t) => t.stop());
+      screenStreamRef.current = null;
+    }
+    if (screenVideoRef.current) {
+      screenVideoRef.current.srcObject = null;
+    }
+    setIsScreenSharing(false);
   }, []);
+
+  const handleHangUp = useCallback(
+    (showRecap = false) => {
+      if (showRecap) {
+        const modelName =
+          AI_MODELS.find((m) => m.id === selectedModelId)?.name ?? selectedModelId;
+        setPostMeetingSummary({
+          durationSeconds: callSeconds,
+          modelName,
+          participantCount: participants.length,
+          transcriptCount: transcripts.length,
+        });
+      }
+      stopScreenShare();
+      transcriptionService.stopRecording();
+      setIsTranscriptionActive(false);
+      webRtcService.closeConnection();
+      if (remoteVideoRef.current) remoteVideoRef.current.srcObject = null;
+      if (localVideoRef.current) localVideoRef.current.srcObject = null;
+      setIsCallActive(false);
+      setHasRemoteVideo(false);
+      setHasLocalVideo(false);
+      setIsHandRaised(false);
+      peerUserIdRef.current = null;
+      setIsAudioEnabled(true);
+      setIsVideoEnabled(true);
+    },
+    [callSeconds, participants.length, selectedModelId, stopScreenShare, transcripts.length]
+  );
 
   const setupWebRTCConnection = useCallback(
     async (targetUserId: string, isInitiator: boolean, targetName?: string) => {
       if (!targetUserId) return;
       try {
+        setPostMeetingSummary(null);
         const localStream = await webRtcService.startLocalStream();
         const hasVideo = localStream.getVideoTracks().length > 0;
         setHasLocalVideo(hasVideo);
         if (!hasVideo) {
           const reason = webRtcService.getLastMediaError();
           if (reason) showToast(reason);
+        } else {
+          webRtcService.toggleVideo(isVideoEnabled);
+          webRtcService.toggleAudio(isAudioEnabled);
         }
         setIsCallActive(true);
         setActivePeerName(targetName || 'Participant');
         peerUserIdRef.current = targetUserId;
-        setIsAudioEnabled(true);
-        setIsVideoEnabled(hasVideo);
 
         const handleRemoteStream = (stream: MediaStream) => {
           if (!stream || !stream.active || stream.getTracks().length === 0) return;
@@ -182,10 +279,10 @@ const RoomPage = () => {
         }
       } catch (err) {
         console.error('WebRTC setup failed', err);
-        handleHangUp();
+        handleHangUp(false);
       }
     },
-    [handleHangUp, showToast]
+    [handleHangUp, isAudioEnabled, isVideoEnabled, showToast]
   );
 
   useEffect(() => {
@@ -212,12 +309,16 @@ const RoomPage = () => {
         setParticipants((prev) => prev.filter((p) => p.id !== leftUserId));
         if (peerUserIdRef.current === leftUserId) {
           showToast('The participant left the meeting.');
-          handleHangUp();
+          handleHangUp(true);
         }
       }
     };
     const onReceiveMessage = (receivedMessage: ChatMessage) => {
-      if (isComponentMounted) setMessages((prev) => [...prev, receivedMessage]);
+      if (!isComponentMounted) return;
+      setMessages((prev) => [...prev, receivedMessage]);
+      if (!isSidebarOpenRef.current || activeTabRef.current !== 'chat') {
+        setUnreadCount((prev) => prev + 1);
+      }
     };
     const onReceiveTranscript = (text: string, isFinal: boolean, speakerInfo: SpeakerInfo) => {
       if (!isComponentMounted || !isFinal || !text.trim()) return;
@@ -308,7 +409,9 @@ const RoomPage = () => {
 
     return () => {
       isComponentMounted = false;
-      handleHangUp();
+      stopScreenShare();
+      transcriptionService.stopRecording();
+      webRtcService.closeConnection();
       signalrService.off('existingParticipants');
       signalrService.off('userJoined');
       signalrService.off('userLeft');
@@ -323,7 +426,7 @@ const RoomPage = () => {
       transcriptionService.leaveSession(roomId).catch(() => {});
       transcriptionService.disconnect().catch(() => {});
     };
-  }, [roomId, user, token, handleHangUp, setupWebRTCConnection, showToast]);
+  }, [roomId, user, token, handleHangUp, setupWebRTCConnection, showToast, stopScreenShare]);
 
   const handleCallUser = async (targetUserId: string) => {
     if (isCallActive) return;
@@ -340,13 +443,13 @@ const RoomPage = () => {
     }
   };
 
-  const handleToggleAudio = () => {
+  const handleToggleAudio = useCallback(() => {
     const next = !isAudioEnabled;
     webRtcService.toggleAudio(next);
     setIsAudioEnabled(next);
-  };
+  }, [isAudioEnabled]);
 
-  const handleToggleVideo = async () => {
+  const handleToggleVideo = useCallback(async () => {
     if (!hasLocalVideo) {
       try {
         const stream = await webRtcService.startLocalStream();
@@ -368,23 +471,87 @@ const RoomPage = () => {
     const next = !isVideoEnabled;
     webRtcService.toggleVideo(next);
     setIsVideoEnabled(next);
+  }, [hasLocalVideo, isVideoEnabled, showToast]);
+
+  const handleToggleScreenShare = async () => {
+    if (isScreenSharing) {
+      stopScreenShare();
+      showToast('Ekran paylaşımı durduruldu.');
+      return;
+    }
+    if (!navigator.mediaDevices?.getDisplayMedia) {
+      showToast('Bu tarayıcı ekran paylaşımını desteklemiyor.');
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getDisplayMedia({ video: true });
+      screenStreamRef.current = stream;
+      setIsScreenSharing(true);
+      setViewMode('speaker');
+      const [track] = stream.getVideoTracks();
+      if (track) {
+        track.onended = () => {
+          stopScreenShare();
+        };
+      }
+      setTimeout(() => {
+        if (screenVideoRef.current) {
+          screenVideoRef.current.srcObject = stream;
+          screenVideoRef.current.play().catch(() => {});
+        }
+      }, 50);
+    } catch {
+      showToast('Ekran paylaşımı iptal edildi.');
+    }
   };
 
-  const handleToggleTranscription = () => {
+  const handleToggleTranscription = useCallback(() => {
     if (!roomId) return;
     if (isTranscriptionActive) {
       transcriptionService.stopRecording();
       setIsTranscriptionActive(false);
-      showToast('Live AI captions stopped.');
+      showToast('Canlı AI altyazı durduruldu.');
     } else {
-      const localStream = webRtcService.getLocalStream();
-      if (!localStream) return;
-      transcriptionService.startRecording(roomId, localStream, 'tr-TR');
+      const localStream = webRtcService.getLocalStream() ?? new MediaStream();
+      transcriptionService.startRecording(roomId, localStream, captionLanguage);
       setIsTranscriptionActive(true);
       setActiveTab('transcripts');
-      showToast('Live AI captions started.');
+      showToast(`Canlı AI altyazı başlatıldı (${captionLanguage === 'tr-TR' ? 'TR' : 'EN'}).`);
     }
+  }, [captionLanguage, isTranscriptionActive, roomId, showToast]);
+
+  const handleToggleHand = useCallback(() => {
+    setIsHandRaised((prev) => {
+      const next = !prev;
+      showToast(next ? 'Eliniz kaldırıldı.' : 'Eliniz indirildi.');
+      return next;
+    });
+  }, [showToast]);
+
+  const triggerReaction = (emoji: string) => {
+    const id = Date.now() + Math.random();
+    const left = 25 + Math.random() * 50;
+    setReactions((prev) => [...prev, { id, emoji, left }]);
+    setIsReactionMenuOpen(false);
+    setTimeout(() => {
+      setReactions((prev) => prev.filter((r) => r.id !== id));
+    }, 2200);
   };
+
+  useEffect(() => {
+    if (!isCallActive) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      const key = e.key.toLowerCase();
+      if (key === 'm') handleToggleAudio();
+      if (key === 'v') void handleToggleVideo();
+      if (key === 'c') handleToggleTranscription();
+      if (key === 'h') handleToggleHand();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [handleToggleAudio, handleToggleHand, handleToggleTranscription, handleToggleVideo, isCallActive]);
 
   const handleSendMessage = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -403,10 +570,10 @@ const RoomPage = () => {
     try {
       await roomService.sendMeetingSummary(roomId, selectedModelId);
       const modelName = AI_MODELS.find((m) => m.id === selectedModelId)?.name ?? selectedModelId;
-      showToast(`AI summary (${modelName}) generated and queued for participants' email.`);
+      showToast(`AI özeti (${modelName}) oluşturuldu ve katılımcılara gönderildi.`);
     } catch (err) {
       console.error('Summary sending error:', err);
-      showToast(err instanceof Error ? err.message : 'Summary could not be sent.');
+      showToast(err instanceof Error ? err.message : 'Özet gönderilemedi.');
     } finally {
       setIsSummarizing(false);
     }
@@ -423,11 +590,25 @@ const RoomPage = () => {
     }
   };
 
+  const handleCopyTranscripts = async () => {
+    if (transcripts.length === 0) {
+      showToast('Kopyalanacak transkript bulunmuyor.');
+      return;
+    }
+    const text = transcripts.map((t) => `[${t.speakerName}]: ${t.text}`).join('\n');
+    try {
+      await navigator.clipboard.writeText(text);
+      showToast('Toplantı notları panoya kopyalandı.');
+    } catch {
+      // ignore
+    }
+  };
+
   if (isLoading) {
     return (
       <div className="room-loading-screen">
         <div className="skype-spinner" />
-        <p>Connecting to meeting studio...</p>
+        <p>Toplantı stüdyosuna bağlanılıyor...</p>
       </div>
     );
   }
@@ -435,10 +616,10 @@ const RoomPage = () => {
   if (error) {
     return (
       <div className="room-loading-screen">
-        <h2>Could not join room</h2>
+        <h2>Odaya bağlanılamadı</h2>
         <p>{error}</p>
         <button className="lobby-start-btn" onClick={() => navigate('/dashboard')}>
-          <ArrowLeft size={16} /> Back to Dashboard
+          <ArrowLeft size={16} /> Dashboard&apos;a Dön
         </button>
       </div>
     );
@@ -446,7 +627,8 @@ const RoomPage = () => {
 
   const latestTranscript = transcripts[transcripts.length - 1];
   const availableModels = AI_MODELS.filter((m) => installedModels.includes(m.id));
-  const selectedModel = availableModels.find((m) => m.id === selectedModelId) ?? availableModels[0] ?? AI_MODELS[0];
+  const selectedModel =
+    availableModels.find((m) => m.id === selectedModelId) ?? availableModels[0] ?? AI_MODELS[0];
   const recommendation = serverStats ? getRecommendedModel(serverStats.overallLoad, installedModels) : null;
 
   return (
@@ -457,7 +639,7 @@ const RoomPage = () => {
             <button
               className="topbar-back-btn"
               onClick={() => navigate('/dashboard')}
-              title="Back to Dashboard"
+              title="Dashboard'a Dön"
             >
               <ArrowLeft size={18} />
             </button>
@@ -465,7 +647,7 @@ const RoomPage = () => {
               <h1>{roomName}</h1>
               <div className="topbar-badges">
                 <span className="topbar-pill">
-                  <Users size={13} /> {participants.length} in room
+                  <Users size={13} /> {participants.length} kişi
                 </span>
                 {isCallActive && (
                   <span className="topbar-pill live-timer">
@@ -478,12 +660,24 @@ const RoomPage = () => {
           </div>
 
           <div className="topbar-right">
+            {isCallActive && (
+              <button
+                type="button"
+                className="topbar-action-btn"
+                onClick={() => setViewMode((v) => (v === 'speaker' ? 'grid' : 'speaker'))}
+                title={viewMode === 'speaker' ? 'Galeri Görünümüne Geç' : 'Konuşmacı Görünümüne Geç'}
+              >
+                {viewMode === 'speaker' ? <LayoutGrid size={15} /> : <Maximize2 size={15} />}
+                <span>{viewMode === 'speaker' ? 'Galeri' : 'Odak'}</span>
+              </button>
+            )}
+
             <div className="model-selector-wrap">
               <button
                 type="button"
                 className="topbar-action-btn model-selector-btn"
                 onClick={() => setIsModelMenuOpen((prev) => !prev)}
-                title="Select On-Premise AI Model"
+                title="On-Premise AI Model Seçimi"
               >
                 <Cpu size={15} />
                 <span>{selectedModel.name}</span>
@@ -513,7 +707,7 @@ const RoomPage = () => {
                           onClick={() => {
                             setSelectedModelId(model.id);
                             setIsModelMenuOpen(false);
-                            showToast(`AI model switched to ${model.name}`);
+                            showToast(`AI modeli ${model.name} olarak değiştirildi.`);
                           }}
                         >
                           <div className="model-option-top">
@@ -539,12 +733,12 @@ const RoomPage = () => {
 
             <button className="topbar-action-btn" onClick={handleCopyInvite}>
               {copiedInvite ? <Check size={15} /> : <Link2 size={15} />}
-              <span>{copiedInvite ? 'Link Copied' : 'Invite'}</span>
+              <span>{copiedInvite ? 'Kopyalandı' : 'Davet'}</span>
             </button>
             <button
               className="topbar-action-btn"
               onClick={() => setIsSidebarOpen((prev) => !prev)}
-              title={isSidebarOpen ? 'Hide side panel' : 'Show side panel'}
+              title={isSidebarOpen ? 'Yan paneli gizle' : 'Yan paneli göster'}
             >
               {isSidebarOpen ? <PanelRightClose size={16} /> : <PanelRightOpen size={16} />}
             </button>
@@ -554,36 +748,125 @@ const RoomPage = () => {
         {toastMessage && <div className="room-toast">{toastMessage}</div>}
 
         <div className="video-player-wrapper">
-          <video ref={remoteVideoRef} className="remote-video" autoPlay playsInline />
+          {reactions.map((r) => (
+            <span key={r.id} className="floating-reaction" style={{ left: `${r.left}%` }}>
+              {r.emoji}
+            </span>
+          ))}
 
-          {isCallActive && !hasRemoteVideo && (
-            <div className="remote-avatar-stage">
-              <div className="skype-ring">
-                <div className="skype-avatar-lg">
-                  {activePeerName.charAt(0).toUpperCase()}
-                </div>
+          {isCallActive && isScreenSharing && (
+            <div className="screen-share-stage">
+              <video ref={screenVideoRef} className="screen-share-video" autoPlay playsInline />
+              <div className="screen-share-banner">
+                <span>Ekranınızı paylaşıyorsunuz</span>
+                <button type="button" onClick={stopScreenShare}>
+                  Paylaşımı Durdur
+                </button>
               </div>
-              <h2>{activePeerName}</h2>
-              <p>Connected · HD Audio &amp; SignalR</p>
             </div>
           )}
 
-          {isCallActive && (
-            <div className="local-pip-card">
-              <video ref={localVideoRef} className="local-video-pip" autoPlay playsInline muted />
-              {(!isVideoEnabled || !hasLocalVideo) && (
-                <div className="local-pip-off">
-                  {(user?.firstName?.[0] ?? 'Y').toUpperCase()}
+          {isCallActive && !isScreenSharing && viewMode === 'grid' && (
+            <div className="gallery-grid">
+              {participants.map((p) => {
+                const isMe = p.id === user?.id;
+                return (
+                  <div key={p.id} className="gallery-tile">
+                    {isMe && hasLocalVideo && isVideoEnabled ? (
+                      <video ref={localVideoRef} className="gallery-video" autoPlay playsInline muted />
+                    ) : (
+                      <div className="gallery-avatar-circle">{p.firstName.charAt(0).toUpperCase()}</div>
+                    )}
+                    <div className="gallery-tile-label">
+                      <span>{p.firstName}{isMe ? ' (Siz)' : ''}</span>
+                      {isMe && !isAudioEnabled && <MicOff size={13} className="muted-icon" />}
+                      {isMe && isHandRaised && <span className="hand-badge">✋</span>}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {(!isCallActive || (!isScreenSharing && viewMode === 'speaker')) && (
+            <>
+              <video ref={remoteVideoRef} className="remote-video" autoPlay playsInline />
+
+              {isCallActive && !hasRemoteVideo && (
+                <div className="remote-avatar-stage">
+                  <div className="skype-ring">
+                    <div className="skype-avatar-lg">
+                      {activePeerName.charAt(0).toUpperCase()}
+                    </div>
+                  </div>
+                  <h2>{activePeerName}</h2>
+                  <p>Bağlandı · HD Ses &amp; SignalR</p>
+                  {isHandRaised && <span className="stage-hand-pill">✋ Eliniz havada</span>}
                 </div>
               )}
-              <div className="local-pip-badge">
-                <span>You</span>
-                {!isAudioEnabled && <MicOff size={12} className="muted-icon" />}
+
+              {isCallActive && (
+                <div className="local-pip-card">
+                  <video ref={localVideoRef} className="local-video-pip" autoPlay playsInline muted />
+                  {(!isVideoEnabled || !hasLocalVideo) && (
+                    <div className="local-pip-off">
+                      {(user?.firstName?.[0] ?? 'Y').toUpperCase()}
+                    </div>
+                  )}
+                  <div className="local-pip-badge">
+                    <span>Siz</span>
+                    {!isAudioEnabled && <MicOff size={12} className="muted-icon" />}
+                  </div>
+                </div>
+              )}
+            </>
+          )}
+
+          {!isCallActive && postMeetingSummary && (
+            <div className="video-placeholder">
+              <div className="lobby-card recap-card">
+                <span className="recap-eyebrow">Toplantı Özeti</span>
+                <h2>{roomName} tamamlandı</h2>
+                <div className="recap-stats">
+                  <div>
+                    <strong>{formatDuration(postMeetingSummary.durationSeconds)}</strong>
+                    <span>Süre</span>
+                  </div>
+                  <div>
+                    <strong>{postMeetingSummary.participantCount}</strong>
+                    <span>Katılımcı</span>
+                  </div>
+                  <div>
+                    <strong>{postMeetingSummary.transcriptCount}</strong>
+                    <span>AI Notu</span>
+                  </div>
+                </div>
+                <p className="recap-model-info">Aktif AI Modeli: {postMeetingSummary.modelName}</p>
+                <div className="recap-actions">
+                  <button type="button" className="recap-btn" onClick={handleCopyTranscripts}>
+                    <Copy size={15} /> Notları Kopyala
+                  </button>
+                  <button type="button" className="recap-btn" onClick={handleSendSummary}>
+                    <FileText size={15} /> AI Özeti Gönder
+                  </button>
+                </div>
+                <div className="recap-footer-btns">
+                  <button type="button" className="lobby-start-btn" onClick={handleQuickStartCall}>
+                    <RotateCcw size={16} /> Tekrar Katıl
+                  </button>
+                  <button
+                    type="button"
+                    className="recap-secondary-btn"
+                    onClick={() => navigate('/dashboard')}
+                  >
+                    Dashboard&apos;a Dön
+                  </button>
+                </div>
               </div>
             </div>
           )}
 
-          {!isCallActive && (
+          {!isCallActive && !postMeetingSummary && (
             <div className="video-placeholder">
               <div className="lobby-card">
                 <div className="lobby-avatars">
@@ -593,15 +876,66 @@ const RoomPage = () => {
                     </span>
                   ))}
                 </div>
-                <h2>Ready to join {roomName}?</h2>
+                <h2>{roomName}</h2>
                 <p>
                   {participants.length > 1
-                    ? `${participants.length - 1} other participant(s) are in the room. Start a call anytime.`
-                    : 'Share the invite link or wait for participants to join.'}
+                    ? `Odada ${participants.length - 1} diğer katılımcı var. Hazır olduğunuzda görüşmeyi başlatın.`
+                    : 'Davet linkini paylaşın veya görüşmeyi başlatın.'}
                 </p>
+
+                <div className="prejoin-toggles">
+                  <button
+                    type="button"
+                    className={`prejoin-toggle-btn ${!isAudioEnabled ? 'off' : ''}`}
+                    onClick={() => setIsAudioEnabled((v) => !v)}
+                  >
+                    {isAudioEnabled ? <Mic size={16} /> : <MicOff size={16} />}
+                    <span>{isAudioEnabled ? 'Mikrofon Açık' : 'Mikrofon Kapalı'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className={`prejoin-toggle-btn ${!isVideoEnabled ? 'off' : ''}`}
+                    onClick={() => setIsVideoEnabled((v) => !v)}
+                  >
+                    {isVideoEnabled ? <Video size={16} /> : <VideoOff size={16} />}
+                    <span>{isVideoEnabled ? 'Kamera Açık' : 'Kamera Kapalı'}</span>
+                  </button>
+                </div>
+
+                {(audioDevices.length > 0 || videoDevices.length > 0) && (
+                  <div className="prejoin-devices">
+                    {audioDevices.length > 0 && (
+                      <select
+                        value={selectedAudioId}
+                        onChange={(e) => setSelectedAudioId(e.target.value)}
+                        aria-label="Mikrofon seçimi"
+                      >
+                        {audioDevices.map((d, idx) => (
+                          <option key={d.deviceId || idx} value={d.deviceId}>
+                            {d.label || `Mikrofon ${idx + 1}`}
+                          </option>
+                        ))}
+                      </select>
+                    )}
+                    {videoDevices.length > 0 && (
+                      <select
+                        value={selectedVideoId}
+                        onChange={(e) => setSelectedVideoId(e.target.value)}
+                        aria-label="Kamera seçimi"
+                      >
+                        {videoDevices.map((d, idx) => (
+                          <option key={d.deviceId || idx} value={d.deviceId}>
+                            {d.label || `Kamera ${idx + 1}`}
+                          </option>
+                        ))}
+                      </select>
+                    )}
+                  </div>
+                )}
+
                 <button className="lobby-start-btn" onClick={handleQuickStartCall}>
                   <PhoneCall size={18} />
-                  <span>Start Call Now</span>
+                  <span>Görüşmeyi Başlat</span>
                 </button>
               </div>
             </div>
@@ -619,28 +953,66 @@ const RoomPage = () => {
             <button
               className={`control-btn ${!isAudioEnabled ? 'is-off' : ''}`}
               onClick={handleToggleAudio}
-              title={isAudioEnabled ? 'Mute Microphone' : 'Unmute Microphone'}
+              title={isAudioEnabled ? 'Mikrofonu Kapat (M)' : 'Mikrofonu Aç (M)'}
             >
               {isAudioEnabled ? <Mic size={20} /> : <MicOff size={20} />}
-              <span>{isAudioEnabled ? 'Mute' : 'Unmute'}</span>
+              <span>{isAudioEnabled ? 'Sessize Al' : 'Sesi Aç'}</span>
             </button>
 
             <button
               className={`control-btn ${!isVideoEnabled ? 'is-off' : ''}`}
-              onClick={handleToggleVideo}
-              title={isVideoEnabled ? 'Turn Off Camera' : 'Turn On Camera'}
+              onClick={() => void handleToggleVideo()}
+              title={isVideoEnabled ? 'Kamerayı Kapat (V)' : 'Kamerayı Aç (V)'}
             >
               {isVideoEnabled ? <Video size={20} /> : <VideoOff size={20} />}
-              <span>{isVideoEnabled ? 'Camera' : 'Start Cam'}</span>
+              <span>{isVideoEnabled ? 'Kamera' : 'Kamerayı Aç'}</span>
             </button>
+
+            <button
+              className={`control-btn ${isScreenSharing ? 'is-active' : ''}`}
+              onClick={() => void handleToggleScreenShare()}
+              title={isScreenSharing ? 'Ekran Paylaşımını Durdur' : 'Ekran Paylaş'}
+            >
+              {isScreenSharing ? <MonitorOff size={20} /> : <MonitorUp size={20} />}
+              <span>{isScreenSharing ? 'Durdur' : 'Ekran'}</span>
+            </button>
+
+            <button
+              className={`control-btn ${isHandRaised ? 'is-active' : ''}`}
+              onClick={handleToggleHand}
+              title="El Kaldır (H)"
+            >
+              <Hand size={20} />
+              <span>{isHandRaised ? 'İndir' : 'El Kaldır'}</span>
+            </button>
+
+            <div className="reaction-wrap">
+              <button
+                className="control-btn"
+                onClick={() => setIsReactionMenuOpen((prev) => !prev)}
+                title="Tepki Gönder"
+              >
+                <Smile size={20} />
+                <span>Tepki</span>
+              </button>
+              {isReactionMenuOpen && (
+                <div className="reaction-popover">
+                  {REACTION_EMOJIS.map((emoji) => (
+                    <button key={emoji} type="button" onClick={() => triggerReaction(emoji)}>
+                      {emoji}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
 
             <button
               className={`control-btn ${isTranscriptionActive ? 'is-active' : ''}`}
               onClick={handleToggleTranscription}
-              title={isTranscriptionActive ? 'Stop Live AI Transcription' : 'Start Live AI Transcription'}
+              title={isTranscriptionActive ? 'Altyazıyı Durdur (C)' : 'Canlı AI Altyazı (C)'}
             >
               <Captions size={20} />
-              <span>{isTranscriptionActive ? 'Captions On' : 'Captions'}</span>
+              <span>{isTranscriptionActive ? 'Altyazı Açık' : 'Altyazılar'}</span>
             </button>
 
             <button
@@ -648,26 +1020,30 @@ const RoomPage = () => {
               onClick={() => {
                 setIsSidebarOpen(true);
                 setActiveTab('chat');
+                setUnreadCount(0);
               }}
-              title="Open Chat"
+              title="Sohbeti Aç"
             >
-              <MessageSquare size={20} />
-              <span>Chat</span>
+              <div className="icon-badge-wrap">
+                <MessageSquare size={20} />
+                {unreadCount > 0 && <span className="unread-badge">{unreadCount}</span>}
+              </div>
+              <span>Sohbet</span>
             </button>
 
             <button
               className="control-btn"
               onClick={handleSendSummary}
               disabled={isSummarizing}
-              title="Generate & Email AI Meeting Summary"
+              title="AI Toplantı Özeti Oluştur ve Gönder"
             >
               <FileText size={20} />
-              <span>{isSummarizing ? 'Sending...' : 'AI Summary'}</span>
+              <span>{isSummarizing ? 'Gönderiliyor' : 'AI Özeti'}</span>
             </button>
 
-            <button className="control-btn hang-up" onClick={handleHangUp} title="End Call">
+            <button className="control-btn hang-up" onClick={() => handleHangUp(true)} title="Görüşmeden Ayrıl">
               <PhoneOff size={20} />
-              <span>Leave</span>
+              <span>Ayrıl</span>
             </button>
           </div>
         )}
@@ -683,9 +1059,15 @@ const RoomPage = () => {
           </button>
           <button
             className={`tab-btn ${activeTab === 'chat' ? 'active' : ''}`}
-            onClick={() => setActiveTab('chat')}
+            onClick={() => {
+              setActiveTab('chat');
+              setUnreadCount(0);
+            }}
           >
-            <MessageSquare size={15} /> <span>Sohbet</span>
+            <MessageSquare size={15} />{' '}
+            <span>
+              Sohbet{unreadCount > 0 ? ` (${unreadCount})` : ''}
+            </span>
           </button>
           <button
             className={`tab-btn ${activeTab === 'transcripts' ? 'active' : ''}`}
@@ -713,9 +1095,28 @@ const RoomPage = () => {
             />
           ) : (
             <div className="transcripts-panel">
+              <div className="transcript-lang-bar">
+                <span>Altyazı Dili:</span>
+                <div className="lang-pills">
+                  <button
+                    type="button"
+                    className={captionLanguage === 'tr-TR' ? 'active' : ''}
+                    onClick={() => setCaptionLanguage('tr-TR')}
+                  >
+                    TR
+                  </button>
+                  <button
+                    type="button"
+                    className={captionLanguage === 'en-US' ? 'active' : ''}
+                    onClick={() => setCaptionLanguage('en-US')}
+                  >
+                    EN
+                  </button>
+                </div>
+              </div>
               {transcripts.length === 0 ? (
                 <p className="transcripts-empty">
-                  No transcripts yet. Click <strong>Captions</strong> during a call to start live AI transcription.
+                  Henüz transkript yok. Görüşme sırasında <strong>Altyazılar</strong> butonuna basarak canlı AI dökümünü başlatabilirsiniz.
                 </p>
               ) : (
                 transcripts.map((item) => (

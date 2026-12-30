@@ -25,6 +25,8 @@ import {
   Download,
   CheckCircle2,
   Loader2,
+  Star,
+  Zap,
 } from 'lucide-react';
 import './DashboardPageStyles.css';
 
@@ -39,6 +41,14 @@ const DashboardPage = () => {
   const [prevStats, setPrevStats] = useState<ServerStats | null>(null);
   const [installedModels, setInstalledModels] = useState<AIModelOption['id'][]>(['p3', 'gemma']);
   const [installingModelId, setInstallingModelId] = useState<AIModelOption['id'] | null>(null);
+  const [pinnedRoomIds, setPinnedRoomIds] = useState<string[]>(() => {
+    try {
+      const saved = localStorage.getItem('vidsync_pinned_rooms');
+      return saved ? (JSON.parse(saved) as string[]) : [];
+    } catch {
+      return [];
+    }
+  });
   const [isLoadingRooms, setIsLoadingRooms] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
   const [joinInput, setJoinInput] = useState('');
@@ -84,11 +94,15 @@ const DashboardPage = () => {
 
   const filteredRooms = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    if (!q) return rooms;
-    return rooms.filter(
-      (r) => r.name.toLowerCase().includes(q) || r.id.toLowerCase().includes(q)
-    );
-  }, [rooms, searchQuery]);
+    const list = q
+      ? rooms.filter((r) => r.name.toLowerCase().includes(q) || r.id.toLowerCase().includes(q))
+      : rooms;
+    return [...list].sort((a, b) => {
+      const aPinned = pinnedRoomIds.includes(a.id) ? 1 : 0;
+      const bPinned = pinnedRoomIds.includes(b.id) ? 1 : 0;
+      return bPinned - aPinned;
+    });
+  }, [rooms, searchQuery, pinnedRoomIds]);
 
   const activeRoomsCount = useMemo(
     () => rooms.filter((r) => r.isActive !== false).length,
@@ -176,6 +190,31 @@ const DashboardPage = () => {
     );
   };
 
+  const handleTogglePin = (roomId: string) => {
+    setPinnedRoomIds((prev) => {
+      const next = prev.includes(roomId)
+        ? prev.filter((id) => id !== roomId)
+        : [roomId, ...prev];
+      localStorage.setItem('vidsync_pinned_rooms', JSON.stringify(next));
+      return next;
+    });
+  };
+
+  const handleInstantMeeting = async () => {
+    if (isCreating) return;
+    setIsCreating(true);
+    try {
+      const timeLabel = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      const newRoom = await roomService.createRoom({ name: `Instant Meeting (${timeLabel})` });
+      navigator.clipboard?.writeText(`${window.location.origin}/rooms/${newRoom.id}`).catch(() => {});
+      navigate(`/rooms/${newRoom.id}`);
+    } catch (err) {
+      console.error('Instant meeting failed:', err);
+    } finally {
+      setIsCreating(false);
+    }
+  };
+
   const handleCreateRoomSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     setIsCreating(true);
@@ -241,10 +280,21 @@ const DashboardPage = () => {
           </div>
 
           <div className="hero-actions-card">
-            <button className="create-room-btn" onClick={() => setIsModalOpen(true)}>
-              <Plus size={18} />
-              <span>Create New Meeting Room</span>
-            </button>
+            <div className="hero-primary-buttons">
+              <button className="create-room-btn" onClick={() => setIsModalOpen(true)}>
+                <Plus size={18} />
+                <span>Create Room</span>
+              </button>
+              <button
+                className="instant-room-btn"
+                onClick={handleInstantMeeting}
+                disabled={isCreating}
+                title="Create a room immediately and copy invite link"
+              >
+                <Zap size={17} />
+                <span>Instant Meet</span>
+              </button>
+            </div>
 
             <div className="divider-label">
               <span>or join an existing room</span>
@@ -459,6 +509,14 @@ const DashboardPage = () => {
                       </span>
 
                       <div className="room-card-actions">
+                        <button
+                          type="button"
+                          className={`icon-action-btn ${pinnedRoomIds.includes(room.id) ? 'pinned' : ''}`}
+                          onClick={() => handleTogglePin(room.id)}
+                          title={pinnedRoomIds.includes(room.id) ? 'Unpin Room' : 'Pin Room'}
+                        >
+                          <Star size={14} fill={pinnedRoomIds.includes(room.id) ? 'currentColor' : 'none'} />
+                        </button>
                         <button
                           type="button"
                           className="copy-link-btn"

@@ -89,6 +89,12 @@
   gap: 1rem;
 }
 
+.hero-primary-buttons {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.65rem;
+}
+
 .create-room-btn {
   display: inline-flex;
   align-items: center;
@@ -110,6 +116,33 @@
   transform: translateY(-2px);
   box-shadow: 0 10px 24px rgba(88, 101, 242, 0.4);
   color: #fff;
+}
+
+.instant-room-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  padding: 0.85rem 1rem;
+  border: 1px solid var(--primary-color);
+  border-radius: 12px;
+  background-color: var(--primary-light);
+  color: var(--primary-color);
+  font-size: 0.95rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: transform 0.15s ease, background-color 0.2s ease, color 0.2s ease;
+}
+
+.instant-room-btn:hover:not(:disabled) {
+  transform: translateY(-2px);
+  background-color: var(--primary-color);
+  color: #fff;
+}
+
+.instant-room-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
 }
 
 .divider-label {
@@ -692,6 +725,12 @@
 .icon-action-btn:hover {
   border-color: var(--primary-color);
   color: var(--primary-color);
+}
+
+.icon-action-btn.pinned {
+  color: #f59e0b;
+  border-color: rgba(245, 158, 11, 0.45);
+  background-color: rgba(245, 158, 11, 0.1);
 }
 
 .icon-action-btn.danger:hover {
