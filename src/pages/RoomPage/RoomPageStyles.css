@@ -1113,6 +1113,36 @@
   }
 }
 
+@media (max-width: 600px) {
+  .room-page-layout {
+    height: 100dvh;
+    min-height: 100dvh;
+  }
+
+  .local-pip-card {
+    width: 112px;
+    height: 76px;
+    bottom: 78px;
+    right: 10px;
+  }
+
+  .room-controls {
+    bottom: 10px;
+    gap: 6px;
+    padding: 8px 10px;
+    max-width: calc(100vw - 16px);
+  }
+
+  .room-controls .control-btn {
+    padding: 8px 10px;
+    font-size: 0.78rem;
+  }
+
+  .room-controls .control-btn span {
+    display: none;
+  }
+}
+
 @keyframes spin {
   to {
     transform: rotate(360deg);

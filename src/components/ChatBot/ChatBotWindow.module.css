@@ -1,6 +1,6 @@
 .ChatBotWindow {
-  width: 350px;
-  height: 500px;
+  width: min(350px, calc(100vw - 24px));
+  height: min(500px, calc(100dvh - 110px));
   background-color: #fff;
   border-radius: 15px; 
   display: flex;

@@ -53,3 +53,15 @@
   transform: scale(1.08);
   box-shadow: 0 8px 24px rgba(0, 175, 240, 0.5);
 }
+
+@media (max-width: 600px) {
+  .ChatBotWidget {
+    bottom: 12px;
+    left: 12px;
+  }
+
+  .chatToggleButton {
+    width: 48px;
+    height: 48px;
+  }
+}
