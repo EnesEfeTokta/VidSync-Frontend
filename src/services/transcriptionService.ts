@@ -23,6 +23,16 @@ class TranscriptionService {
   private disconnectPromise: Promise<void> | null = null;
   private recordingTimer: number | null = null;
   private activeRecorder: MediaRecorder | null = null;
+  private recognition: {
+    continuous: boolean;
+    interimResults: boolean;
+    lang: string;
+    onresult: ((event: unknown) => void) | null;
+    onerror: ((event: unknown) => void) | null;
+    onend: (() => void) | null;
+    start: () => void;
+    stop: () => void;
+  } | null = null;
   private isRecording = false;
   private mockCallback: TranscriptCallback | null = null;
   private mockLineIndex = 0;
@@ -113,7 +123,12 @@ class TranscriptionService {
     this.connection.off("ReceiveTranscript");
   }
 
-  public startRecording(sessionId: string, stream: MediaStream, language = "tr-TR"): void {
+  public startRecording(
+    sessionId: string,
+    stream: MediaStream,
+    language = "tr-TR",
+    onInterimText?: (text: string) => void
+  ): void {
     if (this.isRecording) return;
 
     if (IS_MOCK_MODE) {
@@ -133,6 +148,77 @@ class TranscriptionService {
       this.recordingTimer = window.setInterval(emitLine, 4000);
       return;
     }
+
+    const SpeechRecognitionCtor =
+      (window as unknown as { SpeechRecognition?: new () => NonNullable<TranscriptionService["recognition"]>; webkitSpeechRecognition?: new () => NonNullable<TranscriptionService["recognition"]> }).SpeechRecognition ||
+      (window as unknown as { webkitSpeechRecognition?: new () => NonNullable<TranscriptionService["recognition"]> }).webkitSpeechRecognition;
+
+    if (SpeechRecognitionCtor) {
+      this.isRecording = true;
+      const recognition = new SpeechRecognitionCtor();
+      recognition.continuous = true;
+      recognition.interimResults = true;
+      recognition.lang = language;
+      this.recognition = recognition;
+
+      recognition.onresult = (rawEvent: unknown) => {
+        const event = rawEvent as {
+          resultIndex: number;
+          results: ArrayLike<{ isFinal: boolean; 0: { transcript: string } }>;
+        };
+        let interim = "";
+        for (let i = event.resultIndex; i < event.results.length; i++) {
+          const res = event.results[i];
+          const text = res[0]?.transcript?.trim() ?? "";
+          if (!text) continue;
+          if (res.isFinal) {
+            onInterimText?.("");
+            if (this.connection.state === HubConnectionState.Connected) {
+              this.connection
+                .invoke("SendTranscriptionResult", sessionId, text, true, language)
+                .catch((err) => console.error("Failed to send caption:", err));
+            }
+          } else {
+            interim += (interim ? " " : "") + text;
+          }
+        }
+        if (interim) {
+          onInterimText?.(interim);
+        }
+      };
+
+      recognition.onerror = () => {
+        // Fallback to Whisper MediaRecorder if Web Speech API fails
+        if (!this.isRecording) return;
+        this.recognition = null;
+        this.isRecording = false;
+        this.startWhisperRecorder(sessionId, stream, language);
+      };
+
+      recognition.onend = () => {
+        if (this.isRecording && this.recognition) {
+          try {
+            this.recognition.start();
+          } catch {
+            // ignore restart race
+          }
+        }
+      };
+
+      try {
+        recognition.start();
+        return;
+      } catch {
+        this.recognition = null;
+        this.isRecording = false;
+      }
+    }
+
+    this.startWhisperRecorder(sessionId, stream, language);
+  }
+
+  private startWhisperRecorder(sessionId: string, stream: MediaStream, language: string): void {
+    if (this.isRecording) return;
 
     const audioTracks = stream.getAudioTracks();
     if (audioTracks.length === 0) {
@@ -189,6 +275,15 @@ class TranscriptionService {
 
   public stopRecording(): void {
     this.isRecording = false;
+    if (this.recognition) {
+      try {
+        this.recognition.onend = null;
+        this.recognition.stop();
+      } catch {
+        // ignore stop errors
+      }
+      this.recognition = null;
+    }
     if (this.recordingTimer !== null) {
       clearTimeout(this.recordingTimer);
       clearInterval(this.recordingTimer);

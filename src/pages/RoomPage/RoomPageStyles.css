@@ -492,15 +492,23 @@
   bottom: 96px;
   left: 50%;
   transform: translateX(-50%);
-  max-width: min(640px, 85%);
-  padding: 0.6rem 1.1rem;
-  border-radius: 12px;
-  background: rgba(9, 14, 26, 0.85);
-  border: 1px solid rgba(148, 163, 184, 0.2);
-  color: #f1f5f9;
-  font-size: 0.92rem;
+  max-width: min(720px, 88%);
+  padding: 0.55rem 1.15rem;
+  border-radius: 8px;
+  background: rgba(8, 8, 12, 0.84);
+  backdrop-filter: blur(8px);
+  color: #ffffff;
+  font-size: 1.02rem;
+  line-height: 1.45;
   text-align: center;
-  z-index: 14;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.7);
+  z-index: 16;
+  pointer-events: none;
+}
+
+.live-caption-banner .caption-speaker {
+  color: #38bdf8;
+  font-weight: 600;
 }
 
 .room-controls {

@@ -94,6 +94,8 @@ const RoomPage = () => {
 
   const [isTranscriptionActive, setIsTranscriptionActive] = useState(false);
   const [captionLanguage, setCaptionLanguage] = useState<'tr-TR' | 'en-US'>('tr-TR');
+  const [activeCaption, setActiveCaption] = useState<{ speakerName: string; text: string; isInterim?: boolean } | null>(null);
+  const captionTimerRef = useRef<number | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
   const [transcripts, setTranscripts] = useState<LiveTranscriptItem[]>([]);
@@ -360,12 +362,22 @@ const RoomPage = () => {
       }, 2200);
     };
     const onReceiveTranscript = (text: string, isFinal: boolean, speakerInfo: SpeakerInfo) => {
-      if (!isComponentMounted || !isFinal || !text.trim()) return;
+      if (!isComponentMounted || !text.trim()) return;
+      const speakerName = speakerInfo.speakerName || 'Katılımcı';
+      setActiveCaption({ speakerName, text, isInterim: !isFinal });
+      if (captionTimerRef.current !== null) {
+        window.clearTimeout(captionTimerRef.current);
+      }
+      captionTimerRef.current = window.setTimeout(() => {
+        setActiveCaption(null);
+      }, 6000);
+
+      if (!isFinal) return;
       setTranscripts((prev) => [
         ...prev,
         {
           id: `${speakerInfo.speakerId}-${speakerInfo.spokenAt}-${Math.random()}`,
-          speakerName: speakerInfo.speakerName || 'Unknown',
+          speakerName,
           text,
           spokenAt: speakerInfo.spokenAt,
         },
@@ -564,15 +576,28 @@ const RoomPage = () => {
     if (isTranscriptionActive) {
       transcriptionService.stopRecording();
       setIsTranscriptionActive(false);
-      showToast('Canlı AI altyazı durduruldu.');
+      setActiveCaption(null);
+      showToast('Canlı altyazı kapatıldı.');
     } else {
       const localStream = webRtcService.getLocalStream() ?? new MediaStream();
-      transcriptionService.startRecording(roomId, localStream, captionLanguage);
+      transcriptionService.startRecording(roomId, localStream, captionLanguage, (interimText) => {
+        if (!interimText) return;
+        setActiveCaption({
+          speakerName: user?.firstName || 'Siz',
+          text: interimText,
+          isInterim: true,
+        });
+        if (captionTimerRef.current !== null) {
+          window.clearTimeout(captionTimerRef.current);
+        }
+        captionTimerRef.current = window.setTimeout(() => {
+          setActiveCaption(null);
+        }, 5000);
+      });
       setIsTranscriptionActive(true);
-      setActiveTab('transcripts');
-      showToast(`Canlı AI altyazı başlatıldı (${captionLanguage === 'tr-TR' ? 'TR' : 'EN'}).`);
+      showToast(`Canlı altyazı açıldı (${captionLanguage === 'tr-TR' ? 'TR' : 'EN'}).`);
     }
-  }, [captionLanguage, isTranscriptionActive, roomId, showToast]);
+  }, [captionLanguage, isTranscriptionActive, roomId, showToast, user?.firstName]);
 
   const handleToggleHand = useCallback(() => {
     setIsHandRaised((prev) => {
@@ -688,7 +713,6 @@ const RoomPage = () => {
     );
   }
 
-  const latestTranscript = transcripts[transcripts.length - 1];
   const availableModels = AI_MODELS.filter((m) => installedModels.includes(m.id));
   const selectedModel =
     availableModels.find((m) => m.id === selectedModelId) ?? availableModels[0] ?? AI_MODELS[0];
@@ -1007,9 +1031,10 @@ const RoomPage = () => {
             </div>
           )}
 
-          {isCallActive && isTranscriptionActive && latestTranscript && (
-            <div className="live-caption-banner">
-              <strong>{latestTranscript.speakerName}:</strong> {latestTranscript.text}
+          {isCallActive && isTranscriptionActive && activeCaption && (
+            <div className="live-caption-banner" role="status" aria-live="polite">
+              <span className="caption-speaker">{activeCaption.speakerName}:</span>{' '}
+              <span className="caption-text">{activeCaption.text}</span>
             </div>
           )}
         </div>
