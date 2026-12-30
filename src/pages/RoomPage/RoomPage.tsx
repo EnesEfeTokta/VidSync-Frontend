@@ -282,15 +282,27 @@ const RoomPage = () => {
     [handleHangUp, showToast]
   );
 
+  const handleHangUpRef = useRef(handleHangUp);
+  handleHangUpRef.current = handleHangUp;
+  const setupWebRTCRef = useRef(setupWebRTCConnection);
+  setupWebRTCRef.current = setupWebRTCConnection;
+  const showToastRef = useRef(showToast);
+  showToastRef.current = showToast;
+  const stopScreenShareRef = useRef(stopScreenShare);
+  stopScreenShareRef.current = stopScreenShare;
+
+  const userId = user?.id;
+  const userFirstName = user?.firstName;
+
   useEffect(() => {
-    if (!roomId || !user || !token) return;
+    if (!roomId || !userId || !token) return;
     let isComponentMounted = true;
 
     const onExistingParticipants = (existingUsers: Participant[]) => {
       if (isComponentMounted) {
         setParticipants([
-          { id: user.id, firstName: user.firstName },
-          ...existingUsers.filter((p) => p.id !== user.id),
+          { id: userId, firstName: userFirstName || 'You' },
+          ...existingUsers.filter((p) => p.id !== userId),
         ]);
       }
     };
@@ -305,8 +317,8 @@ const RoomPage = () => {
       if (isComponentMounted) {
         setParticipants((prev) => prev.filter((p) => p.id !== leftUserId));
         if (peerUserIdRef.current === leftUserId) {
-          showToast('The participant left the meeting.');
-          handleHangUp(true);
+          showToastRef.current('The participant left the meeting.');
+          handleHangUpRef.current(true);
         }
       }
     };
@@ -378,7 +390,7 @@ const RoomPage = () => {
 
         webRtcService.initializeSignaling(async (callerId: string) => {
           if (isComponentMounted && !peerUserIdRef.current) {
-            await setupWebRTCConnection(callerId, false);
+            await setupWebRTCRef.current(callerId, false);
           }
         });
 
@@ -406,7 +418,7 @@ const RoomPage = () => {
 
     return () => {
       isComponentMounted = false;
-      stopScreenShare();
+      stopScreenShareRef.current();
       transcriptionService.stopRecording();
       webRtcService.closeConnection();
       signalrService.off('existingParticipants');
@@ -433,7 +445,7 @@ const RoomPage = () => {
           transcriptionService.disconnect().catch(() => {});
         });
     };
-  }, [roomId, user, token, handleHangUp, setupWebRTCConnection, showToast, stopScreenShare]);
+  }, [roomId, userId, userFirstName, token]);
 
   const handleCallUser = async (targetUserId: string) => {
     if (isCallActive) return;
